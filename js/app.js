@@ -1,494 +1,507 @@
-/* Analizador táctico: reproducción, pausa y análisis de opciones. */
+/* Asistente arbitral: interfaz. */
 (function () {
   'use strict';
-  const M = window.Modelos;
-  const JUGADAS = window.JUGADAS || [];
-
   const $ = (s) => document.querySelector(s);
-  const lienzo = $('#campo');
-  const ctx = lienzo.getContext('2d');
-  const MARGEN = 3; // metros alrededor del campo
+  const R = window.Reglamento, S = window.Sospechas;
 
-  const COL = {
-    at: '#f2b705', atPortero: '#ffe08a',
-    de: '#4c8dff', dePortero: '#a9c6ff',
-    bien: '#3ddc84', mal: '#ff5c5c', linea: 'rgba(255,255,255,.85)',
-  };
+  const video = $('#video');
+  const capa = $('#capa');
+  const ctx = capa.getContext('2d');
 
   const estado = {
-    jugada: null, t: 0, reproduciendo: false, ultimoTick: 0,
-    vista: 'ataque', verControl: true, verVel: true, velocidad: 0.5,
-    analisis: null, rejilla: null, resaltada: -1,
+    nombre: '',
+    archivo: null,
+    frames: [],
+    info: null,
+    eventos: [],
+    manuales: [],
+    pitidos: [],
+    sel: null,
+    respuestas: {},
+    decisiones: new Map(),
+    analizando: null,
+    analizadoHasta: 0,
   };
 
-  const fmt = (v, d = 2) => v.toLocaleString('es-ES', { minimumFractionDigits: d, maximumFractionDigits: d });
-  const pct = (v) => Math.round(v * 100) + ' %';
+  // ---------- utilidades ----------
+  const reloj = (t) => {
+    if (!isFinite(t)) return '0:00';
+    const m = Math.floor(t / 60), s = t - 60 * m;
+    return `${m}:${s.toFixed(1).padStart(4, '0')}`;
+  };
+  const clave = (e) => `${e.tipo}@${e.t.toFixed(2)}`;
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const COLOR = { contacto_caida: '#ff4d4d', caida_cerca: '#ffa53a', caida: '#8a9aab', manual: '#8a9aab' };
 
-  // ---------- Selector de jugadas ----------
-  const sel = $('#jugada');
-  [1, 2].forEach((n) => {
-    const g = document.createElement('optgroup');
-    g.label = `Partido ${n}`;
-    JUGADAS.forEach((j, i) => {
-      if (j.partido !== n) return;
-      const o = document.createElement('option');
-      o.value = i;
-      o.textContent = `Min ${j.minuto} · ${j.equipo} · ${j.resultado}${j.tiros > 1 ? ` (${j.tiros} tiros)` : ''}`;
-      g.appendChild(o);
+  function todos() {
+    return [...estado.eventos, ...estado.manuales].sort((a, b) => a.t - b.t);
+  }
+
+  // ---------- ejemplos ----------
+  function pintarEjemplos() {
+    const cont = $('#ejemplos');
+    for (const ej of window.EJEMPLOS || []) {
+      const b = document.createElement('button');
+      b.className = 'ejemplo';
+      b.innerHTML = `<img src="${ej.poster}" alt="" loading="lazy"><div><b>${esc(ej.titulo)}</b><small>${esc(ej.desc)}</small></div>`;
+      b.onclick = () => abrirEjemplo(ej);
+      cont.appendChild(b);
+    }
+  }
+
+  function reiniciar(nombre) {
+    if (estado.analizando) estado.analizando.parar = true;
+    Object.assign(estado, {
+      nombre, archivo: null, frames: [], info: null, eventos: [], manuales: [], pitidos: [],
+      sel: null, respuestas: {}, decisiones: new Map(), analizando: null, analizadoHasta: 0,
     });
-    sel.appendChild(g);
+    $('#inicio').hidden = true;
+    $('#revision').hidden = false;
+    $('#informe').hidden = true;
+    $('#estado').textContent = '';
+    $('#pie').innerHTML = '';
+    pintarLista(); pintarPanel(); pintarLinea();
+  }
+
+  function abrirEjemplo(ej) {
+    reiniciar(ej.titulo);
+    video.src = ej.video;
+    estado.info = { ...ej.datos.info };
+    estado.frames = JSON.parse(JSON.stringify(ej.datos.frames));
+    estado.pitidos = ej.datos.pitidos || [];
+    estado.analizadoHasta = Infinity;
+    recalcular();
+    $('#pie').innerHTML = ej.creditos;
+    $('#estado').textContent = `Análisis ya hecho: ${estado.eventos.length} jugadas para revisar. Pulsa una para verla a cámara lenta.`;
+    video.addEventListener('loadedmetadata', () => { pintarLinea(); if (estado.eventos[0]) seleccionar(estado.eventos[0], false); }, { once: true });
+  }
+
+  async function abrirArchivo(archivo) {
+    reiniciar(archivo.name);
+    estado.archivo = archivo;
+    const url = URL.createObjectURL(archivo);
+    video.src = url;
+    await new Promise((ok, mal) => {
+      video.addEventListener('loadedmetadata', ok, { once: true });
+      video.addEventListener('error', () => mal(new Error('formato')), { once: true });
+    }).catch(() => null);
+    if (!video.videoWidth) {
+      $('#estado').textContent = 'El navegador no puede abrir este vídeo. Prueba con un MP4 (H.264), que es el formato del móvil.';
+      return;
+    }
+    pintarLinea();
+    analizar(url);
+  }
+
+  async function analizar(url) {
+    const control = { parar: false };
+    estado.analizando = control;
+    const est = $('#estado');
+    est.innerHTML = 'Preparando el detector… <div class="barra"><i id="barra"></i></div>';
+    try {
+      await Deteccion.cargarModelo('modelos/yolox_tiny.onnx', (p) => { const b = $('#barra'); if (b) b.style.width = `${(p * 100).toFixed(0)}%`; });
+    } catch (e) {
+      est.textContent = 'No se pudo cargar el detector. Abre la página desde internet (GitHub Pages) o desde un servidor local, no con doble clic.';
+      return;
+    }
+    if (control.parar) return;
+    // sonido: en paralelo
+    Deteccion.silbatos(estado.archivo).then((r) => {
+      if (control.parar) return;
+      estado.pitidos = r.pitidos;
+      estado.avisoSonido = r.aviso || '';
+      pintarLinea();
+    });
+    const oculto = document.createElement('video');
+    oculto.muted = true; oculto.playsInline = true; oculto.preload = 'auto'; oculto.src = url;
+    await new Promise((ok) => oculto.addEventListener('loadeddata', ok, { once: true }));
+    const hz = +$('#ritmo').value;
+    estado.info = { w: oculto.videoWidth, h: oculto.videoHeight, hz };
+    const preciso = $('#preciso').checked;
+    let ultimo = 0;
+    const t0 = performance.now();
+    await Deteccion.analizarVideo(oculto, {
+      hz, preciso, control,
+      alAvance: ({ k, total, t, frame }) => {
+        estado.frames.push(frame);
+        estado.analizadoHasta = t;
+        const ahora = performance.now();
+        if (ahora - ultimo > 700 || k === total - 1) {
+          ultimo = ahora;
+          recalcular();
+          const pct = ((k + 1) / total) * 100;
+          const resta = ((ahora - t0) / (k + 1)) * (total - k - 1) / 1000;
+          est.innerHTML = `Analizando el vídeo… ${pct.toFixed(0)} % · ${estado.eventos.length} jugadas encontradas · quedan unos ${resta < 90 ? Math.ceil(resta) + ' s' : Math.ceil(resta / 60) + ' min'}. Puedes ir revisando mientras tanto. <button class="btn btn-sec" id="parar">Parar</button><div class="barra"><i style="width:${pct}%"></i></div>`;
+          $('#parar').onclick = () => { control.parar = true; };
+          pintarLinea();
+        }
+      },
+    });
+    oculto.removeAttribute('src'); oculto.load();
+    if (estado.analizando !== control) return;
+    estado.analizando = null;
+    recalcular();
+    pintarLinea();
+    const n = estado.eventos.length;
+    est.textContent = (control.parar ? 'Análisis detenido. ' : 'Análisis terminado. ') +
+      (n ? `${n} jugada${n > 1 ? 's' : ''} para revisar.` : 'No se ha encontrado ninguna caída clara. Puedes marcar jugadas a mano con «Marcar jugada aquí».') +
+      (estado.avisoSonido ? ' ' + estado.avisoSonido : '');
+  }
+
+  function recalcular() {
+    if (!estado.info) return;
+    const antes = estado.sel;
+    const r = S.analizar(estado.frames, estado.info);
+    // un pitido cerca (hasta 3 s después) sube la sospecha
+    for (const e of r.eventos) {
+      const p = estado.pitidos.find((q) => q.t > e.t - 0.5 && q.t < e.t + 3);
+      if (p) { e.pitido = p.t; e.puntos = Math.min(99, e.puntos + 10); }
+    }
+    estado.eventos = r.eventos;
+    if (antes && !antes.manual) {
+      const igual = estado.eventos.find((e) => Math.abs(e.t - antes.t) < 1);
+      estado.sel = igual || antes;
+      if (igual) Object.assign(igual, { n: igual.n });
+    }
+    pintarLista();
+  }
+
+  // ---------- línea de tiempo ----------
+  function pintarLinea() {
+    const linea = $('#linea');
+    linea.querySelectorAll('.marca, .marca-pito').forEach((m) => m.remove());
+    const D = video.duration;
+    if (!isFinite(D) || !D) return;
+    $('#linea-analizado').style.width = `${Math.min(100, (estado.analizadoHasta / D) * 100)}%`;
+    for (const e of todos()) {
+      const m = document.createElement('button');
+      m.className = `marca ${e.tipo}` + (estado.sel === e ? ' sel' : '');
+      m.style.left = `${(e.t / D) * 100}%`;
+      m.title = `${reloj(e.t)} · ${e.texto}`;
+      m.onclick = (ev) => { ev.stopPropagation(); seleccionar(e); };
+      linea.appendChild(m);
+    }
+    for (const p of estado.pitidos) {
+      const m = document.createElement('span');
+      m.className = 'marca-pito';
+      m.textContent = '▼';
+      m.style.left = `${(p.t / D) * 100}%`;
+      linea.appendChild(m);
+    }
+  }
+
+  $('#linea').addEventListener('click', (ev) => {
+    const r = ev.currentTarget.getBoundingClientRect();
+    if (isFinite(video.duration)) video.currentTime = ((ev.clientX - r.left) / r.width) * video.duration;
   });
-  sel.addEventListener('change', () => cargar(+sel.value));
 
-  // ---------- Geometría del lienzo ----------
-  let escala = 1, ancho = 0, alto = 0;
-  function redimensionar() {
-    const w = lienzo.parentElement.clientWidth;
-    ancho = w;
-    escala = w / (M.CAMPO.largo + 2 * MARGEN);
-    alto = Math.round(escala * (M.CAMPO.ancho + 2 * MARGEN));
-    const dpr = window.devicePixelRatio || 1;
-    lienzo.width = Math.round(ancho * dpr);
-    lienzo.height = Math.round(alto * dpr);
-    lienzo.style.height = alto + 'px';
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    dibujar();
-  }
-  const X = (x) => (x + M.CAMPO.largo / 2 + MARGEN) * escala;
-  const Y = (y) => (y + M.CAMPO.ancho / 2 + MARGEN) * escala;
-  window.addEventListener('resize', redimensionar);
-
-  // ---------- Datos de un instante ----------
-  function instante(t) {
-    const fs = estado.jugada.fotogramas;
-    const i0 = Math.max(0, Math.min(fs.length - 1, Math.floor(t)));
-    const i1 = Math.min(fs.length - 1, i0 + 1);
-    const a = t - i0;
-    const f0 = fs[i0], f1 = fs[i1];
-    const jugadores = [];
-    estado.jugada.jugadores.forEach((p, k) => {
-      const p0 = f0.p[k], p1 = f1.p[k] || p0;
-      if (!p0) return;
-      jugadores.push({
-        id: p.id, dorsal: p.dorsal, eq: p.eq, portero: p.portero,
-        x: p0[0] + (p1[0] - p0[0]) * a, y: p0[1] + (p1[1] - p0[1]) * a,
-        vx: p0[2] + (p1[2] - p0[2]) * a, vy: p0[3] + (p1[3] - p0[3]) * a,
-      });
-    });
-    let balon = f0.b;
-    if (f0.b && f1.b) balon = [f0.b[0] + (f1.b[0] - f0.b[0]) * a, f0.b[1] + (f1.b[1] - f0.b[1]) * a];
-    return { jugadores, balon, seg: f0.t + (f1.t - f0.t) * a };
-  }
-
-  function portadorDe(inst) {
-    if (!inst.balon) return null;
-    let mejor = null, dm = Infinity;
-    for (const j of inst.jugadores) {
-      if (j.eq !== 'at') continue;
-      const d = Math.hypot(j.x - inst.balon[0], j.y - inst.balon[1]);
-      if (d < dm) { dm = d; mejor = j; }
+  // ---------- lista ----------
+  function pintarLista() {
+    const ol = $('#lista');
+    ol.innerHTML = '';
+    const L = todos();
+    if (!L.length) {
+      ol.innerHTML = `<li class="vacio">${estado.analizando ? 'Buscando jugadas…' : 'Ninguna todavía.'} También puedes pausar el vídeo donde quieras y pulsar «Marcar jugada aquí».</li>`;
+      return;
     }
-    // ¿hay un defensor más cerca? entonces el balón está disputado
-    let dDef = Infinity;
-    for (const j of inst.jugadores) if (j.eq === 'de') dDef = Math.min(dDef, Math.hypot(j.x - inst.balon[0], j.y - inst.balon[1]));
-    return dm <= 2.5 && dm <= dDef + 0.3 ? mejor : null;
-  }
-
-  // ---------- Lo que hizo de verdad ----------
-  function decisionReal(portador, t) {
-    const evs = estado.jugada.eventos;
-    const hz = estado.jugada.hz;
-    for (const e of evs) {
-      if (e.i < t - 1) continue;
-      if (e.eq !== 'at') { if (e.i > t + 0.5 && e.tipo !== 'CHALLENGE') return null; continue; }
-      if (e.de !== portador.id) {
-        if (e.tipo === 'PASS' || e.tipo === 'SHOT') return null; // otro jugador ya actuó
-        continue;
-      }
-      const antes = (e.i - t) / hz; // segundos hasta la acción
-      if (e.tipo === 'PASS') return { tipo: 'pase', a: e.a, antes, evento: e };
-      if (e.tipo === 'SHOT') return { tipo: 'tiro', antes, evento: e };
-      if (e.tipo === 'BALL LOST') return { tipo: 'perdida', antes, evento: e };
-    }
-    return null;
-  }
-
-  // ---------- Análisis ----------
-  function analizar() {
-    const t = Math.round(estado.t);
-    const inst = instante(t);
-    const at = inst.jugadores.filter((j) => j.eq === 'at');
-    const de = inst.jugadores.filter((j) => j.eq === 'de');
-    estado.rejilla = M.controlEspacio(inst.balon, at, de);
-    const portador = portadorDe(inst);
-    if (!portador) { estado.analisis = { inst, portador: null }; return; }
-    const est = { balon: inst.balon, portador, atacantes: at, defensores: de };
-    const opcs = M.opciones(est);
-    const def = M.lecturaDefensiva(est, opcs);
-    const real = decisionReal(portador, t);
-    let idxReal = -1;
-    if (real) {
-      idxReal = opcs.findIndex((o) => (real.tipo === 'tiro' && o.tipo === 'tiro') ||
-        (real.tipo === 'pase' && o.tipo === 'pase' && o.receptor.id === real.a));
-    }
-    estado.analisis = { inst, portador, opcs, def, real, idxReal, t };
-  }
-
-  // ---------- Dibujo ----------
-  function dibujarCampo() {
-    ctx.fillStyle = '#1e5a32';
-    ctx.fillRect(0, 0, ancho, alto);
-    // franjas
-    for (let i = 0; i < 12; i++) {
-      if (i % 2) continue;
-      ctx.fillStyle = 'rgba(255,255,255,.035)';
-      ctx.fillRect(X(-52.5 + i * 8.75), Y(-34), 8.75 * escala, 68 * escala);
-    }
-  }
-
-  function dibujarLineas() {
-    ctx.strokeStyle = COL.linea; ctx.lineWidth = Math.max(1, escala * 0.15);
-    const r = (x, y, w, h) => ctx.strokeRect(X(x), Y(y), w * escala, h * escala);
-    r(-52.5, -34, 105, 68);
-    ctx.beginPath(); ctx.moveTo(X(0), Y(-34)); ctx.lineTo(X(0), Y(34)); ctx.stroke();
-    ctx.beginPath(); ctx.arc(X(0), Y(0), 9.15 * escala, 0, Math.PI * 2); ctx.stroke();
-    for (const s of [-1, 1]) {
-      const bx = s > 0 ? 52.5 - 16.5 : -52.5;
-      r(bx, -20.16, 16.5, 40.32);
-      r(s > 0 ? 52.5 - 5.5 : -52.5, -9.16, 5.5, 18.32);
-      ctx.beginPath(); ctx.arc(X(s * 41.5), Y(0), 9.15 * escala, s > 0 ? Math.PI - 0.93 : -0.93, s > 0 ? Math.PI + 0.93 : 0.93); ctx.stroke();
-      ctx.fillStyle = COL.linea; ctx.beginPath(); ctx.arc(X(s * 41.5), Y(0), escala * 0.3, 0, 7); ctx.fill();
-    }
-    // porterías
-    ctx.lineWidth = Math.max(2, escala * 0.4);
-    ctx.beginPath(); ctx.moveTo(X(52.5), Y(-3.66)); ctx.lineTo(X(52.5), Y(3.66)); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(X(-52.5), Y(-3.66)); ctx.lineTo(X(-52.5), Y(3.66)); ctx.stroke();
-    // flecha de dirección de ataque
-    ctx.fillStyle = 'rgba(255,255,255,.55)';
-    ctx.font = `${Math.max(10, escala * 1.6)}px system-ui`;
-    ctx.textAlign = 'center';
-    ctx.fillText('ataque  →', X(0), Y(-34) - escala * 0.8);
-  }
-
-  let capaControl = null;
-  function dibujarControl() {
-    const g = estado.rejilla;
-    if (!g) return;
-    if (!capaControl || capaControl.width !== g.nx) {
-      capaControl = document.createElement('canvas');
-      capaControl.width = g.nx; capaControl.height = g.ny;
-    }
-    const c2 = capaControl.getContext('2d');
-    const img = c2.createImageData(g.nx, g.ny);
-    for (let i = 0; i < g.datos.length; i++) {
-      const p = g.datos[i];
-      // amarillo (ataque) ↔ azul (defensa)
-      img.data[i * 4] = 76 + (242 - 76) * p;
-      img.data[i * 4 + 1] = 141 + (183 - 141) * p;
-      img.data[i * 4 + 2] = 255 + (5 - 255) * p;
-      img.data[i * 4 + 3] = 40 + 130 * Math.abs(p - 0.5) * 2;
-    }
-    c2.putImageData(img, 0, 0);
-    ctx.save();
-    ctx.imageSmoothingEnabled = true;
-    ctx.globalAlpha = 0.8;
-    ctx.drawImage(capaControl, X(-52.5), Y(-34), 105 * escala, 68 * escala);
-    ctx.restore();
-  }
-
-  function flecha(x0, y0, x1, y1, color, grosor, discontinua, punta = true) {
-    const ax = X(x0), ay = Y(y0), bx = X(x1), by = Y(y1);
-    ctx.save();
-    ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = grosor;
-    if (discontinua) ctx.setLineDash(discontinua);
-    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
-    ctx.setLineDash([]);
-    if (punta) {
-      const a = Math.atan2(by - ay, bx - ax), s = Math.max(6, grosor * 3);
-      ctx.beginPath(); ctx.moveTo(bx, by);
-      ctx.lineTo(bx - s * Math.cos(a - 0.45), by - s * Math.sin(a - 0.45));
-      ctx.lineTo(bx - s * Math.cos(a + 0.45), by - s * Math.sin(a + 0.45));
-      ctx.closePath(); ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  function etiqueta(x, y, texto, color) {
-    const fs = Math.max(10, escala * 1.25);
-    ctx.font = `600 ${fs}px system-ui`;
-    const w = ctx.measureText(texto).width + 8;
-    ctx.fillStyle = 'rgba(0,0,0,.72)';
-    ctx.fillRect(X(x) - w / 2, Y(y) - fs - 6, w, fs + 4);
-    ctx.fillStyle = color; ctx.textAlign = 'center';
-    ctx.fillText(texto, X(x), Y(y) - 6);
-  }
-
-  function colorOpcion(i, n) {
-    if (i === 0) return COL.bien;
-    const a = 0.85 - 0.5 * (i / Math.max(1, n - 1));
-    return `rgba(255,255,255,${a.toFixed(2)})`;
-  }
-
-  function dibujarOpciones(an) {
-    const { portador, opcs, idxReal } = an;
-    const visibles = opcs.slice(0, 5);
-    if (idxReal >= 5) visibles.push(opcs[idxReal]);
-    if (estado.resaltada >= 0 && !visibles.includes(opcs[estado.resaltada])) visibles.push(opcs[estado.resaltada]);
-    [...visibles].reverse().forEach((o) => {
-      const i = opcs.indexOf(o);
-      const res = i === estado.resaltada;
-      const col = res ? COL.at : colorOpcion(i, 5);
-      const gro = (i === 0 ? 3.5 : 2) * (res ? 1.4 : 1) * Math.max(0.7, escala / 9);
-      const disc = o.tipo === 'conduccion' ? [6, 5] : null;
-      flecha(portador.x, portador.y, o.destino[0], o.destino[1], col, gro, disc);
-      if (i < 3 || res || i === idxReal) etiqueta(o.destino[0], o.destino[1] - 0.6, pct(o.exito), col);
+    L.forEach((e, i) => {
+      const li = document.createElement('li');
+      const hecha = estado.decisiones.get(clave(e));
+      li.innerHTML = `<button class="${estado.sel === e ? 'sel' : ''}"><span class="n" style="background:${COLOR[e.tipo]}">${i + 1}</span>` +
+        `<span class="t">${esc(e.texto)}<small>${reloj(e.t)}${e.pitido !== undefined ? ' · con pitido' : ''}${hecha ? ' · <span class="hecha">✓ ' + esc(resumen(hecha.d)) + '</span>' : ''}</small></span>` +
+        `<span class="p">${e.manual ? '' : e.puntos + '%'}</span></button>`;
+      li.firstChild.onclick = () => seleccionar(e);
+      li.firstChild.title = e.manual ? '' : 'Grado de sospecha según la detección (no es la probabilidad de falta)';
+      ol.appendChild(li);
     });
   }
 
-  function dibujarDefensa(an) {
-    const { portador, def } = an;
-    if (def.presion) flecha(def.presion.x, def.presion.y, portador.x, portador.y, COL.de, 2.5, [4, 4]);
-    def.peligros.forEach((p, i) => {
-      // línea de pase peligrosa en rojo, movimiento recomendado en azul
-      flecha(portador.x, portador.y, p.opcion.destino[0], p.opcion.destino[1], `rgba(255,92,92,${0.9 - i * 0.2})`, 2, [3, 4], false);
-      if (p.defensor) {
-        const tx = p.como === 'marcar al receptor' ? p.opcion.destino[0] : portador.x + (p.opcion.destino[0] - portador.x) * 0.6;
-        const ty = p.como === 'marcar al receptor' ? p.opcion.destino[1] : portador.y + (p.opcion.destino[1] - portador.y) * 0.6;
-        flecha(p.defensor.x, p.defensor.y, tx, ty, COL.de, 3);
-        etiqueta(p.opcion.destino[0], p.opcion.destino[1] - 0.6, `${i + 1}`, COL.mal);
-      }
-    });
+  function resumen(d) {
+    if (!d.falta) return 'Sin falta';
+    const t = d.tarjeta === 'roja' ? 'roja' : d.tarjeta === 'amarilla' ? 'amarilla' : 'sin tarjeta';
+    return `${d.reanudacion.split(' donde')[0]}, ${t}`;
   }
 
-  function dibujarJugadores(inst, portador) {
-    const r = Math.max(5, escala * 0.95);
-    // balón por debajo de los números
-    for (const j of inst.jugadores) {
-      if (estado.verVel && !estado.reproduciendo) {
-        const v = Math.hypot(j.vx, j.vy);
-        if (v > 0.8) flecha(j.x, j.y, j.x + j.vx, j.y + j.vy, 'rgba(255,255,255,.55)', 1.3, null);
+  // ---------- selección y revisión ----------
+  function tramo(e) {
+    return [Math.max(0, e.t - 2), (e.tCaida || e.t) + 1.5];
+  }
+
+  function seleccionar(e, reproducir = true) {
+    estado.sel = e;
+    const guardada = estado.decisiones.get(clave(e));
+    estado.respuestas = guardada ? { ...guardada.respuestas } : {};
+    const [a] = tramo(e);
+    video.currentTime = a;
+    if (reproducir) {
+      ponerVelocidad(0.5);
+      video.play().catch(() => {});
+    }
+    pintarLista(); pintarLinea(); pintarPanel();
+  }
+
+  function sugerencias() {
+    return estado.sel && !estado.sel.manual ? S.sugerencias(estado.sel) : { notas: [] };
+  }
+
+  function pintarPanel() {
+    const p = $('#panel');
+    const e = estado.sel;
+    if (!e) {
+      p.innerHTML = '<h3>Cómo revisar</h3><p class="sub">Elige una jugada de la lista o de la línea de tiempo. Se repetirá a cámara lenta y con zoom. Después responde las preguntas y la app te dirá qué dice el reglamento.</p>';
+      return;
+    }
+    const L = todos();
+    const num = L.indexOf(e) + 1;
+    const sug = sugerencias();
+    let h = `<h3>Jugada ${num} · ${reloj(e.t)}</h3><p class="sub">${esc(e.texto)}</p>`;
+    if (!e.manual) {
+      const notas = [...sug.notas];
+      if (e.pitido !== undefined) notas.push(`Se oye un pitido en ${reloj(e.pitido)}.`);
+      h += `<div class="ia"><b>Lo que ha visto la app</b><ul>${notas.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></div>`;
+    }
+    const hechas = R.respondidas(estado.respuestas);
+    if (hechas.length) {
+      h += '<ul class="hechas">' + hechas.map((x) => `<li><span>${esc(x.pregunta)}</span> <b>${esc(x.respuesta)}</b> <button data-cambiar="${x.id}">cambiar</button></li>`).join('') + '</ul>';
+    }
+    const q = R.siguiente(estado.respuestas);
+    if (q) {
+      h += `<div class="pregunta">${esc(q.texto)}</div>`;
+      if (q.ayuda) h += `<p class="ayuda">${esc(q.ayuda)}</p>`;
+      for (const o of q.opciones) {
+        const marcada = sug[q.id] === o.v;
+        h += `<button class="opcion" data-v="${o.v}">${marcada ? '<span class="sugerida">lo que ve la app</span>' : ''}${esc(o.t)}${o.d ? `<small>${esc(o.d)}</small>` : ''}</button>`;
       }
+    } else {
+      const d = R.decidir(estado.respuestas);
+      const tarjeta = d.tarjeta || 'ninguna';
+      const titulo = !d.falta ? 'No es falta' : d.tarjeta === 'roja' ? 'Falta y tarjeta roja' : d.tarjeta === 'amarilla' ? 'Falta y tarjeta amarilla' : 'Falta sin tarjeta';
+      h += `<div class="decision"><div class="tarjeta ${tarjeta}" aria-label="Tarjeta: ${tarjeta}"></div><div><div class="titulo">${titulo}</div>` +
+        `<div class="reanuda">${esc(d.reanudacion)}</div>${d.tarjeta ? `<div>${d.tarjeta === 'roja' ? 'Expulsión' : 'Amonestación'} a ${esc(d.a)} · ${esc(d.motivo)}</div>` : d.falta ? `<div>${esc(d.motivo)}</div>` : ''}</div></div>`;
+      h += `<b>Por qué</b><ul class="porque">${d.porque.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`;
+      h += d.notas.map((n) => `<p class="nota">⚠ ${esc(n)}</p>`).join('');
+      h += `<p class="regla">${esc(d.regla)} · Reglas de Juego de la IFAB</p>`;
+      const guardada = estado.decisiones.get(clave(e));
+      h += `<div class="acciones"><button class="btn btn-pri" id="guardar">${guardada ? '✓ Guardada' : 'Guardar decisión'}</button><button class="btn btn-sec" id="siguiente">Siguiente jugada →</button><button class="btn btn-sec" id="empezar">Empezar de nuevo</button></div>`;
     }
-    for (const j of inst.jugadores) {
-      const col = j.eq === 'at' ? (j.portero ? COL.atPortero : COL.at) : (j.portero ? COL.dePortero : COL.de);
-      ctx.beginPath(); ctx.arc(X(j.x), Y(j.y), r, 0, Math.PI * 2);
-      ctx.fillStyle = col; ctx.fill();
-      ctx.lineWidth = portador && portador.id === j.id ? 3 : 1;
-      ctx.strokeStyle = portador && portador.id === j.id ? '#fff' : 'rgba(0,0,0,.5)';
-      ctx.stroke();
-      ctx.fillStyle = j.eq === 'at' ? '#111' : '#fff';
-      ctx.font = `700 ${Math.max(8, r * 1.05)}px system-ui`;
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(j.dorsal, X(j.x), Y(j.y) + 0.5);
-      ctx.textBaseline = 'alphabetic';
+    if (e.manual) h += '<div class="acciones"><button class="btn btn-sec" id="quitar">Quitar esta jugada</button></div>';
+    p.innerHTML = h;
+
+    p.querySelectorAll('.opcion').forEach((b) => {
+      b.onclick = () => {
+        estado.respuestas = R.limpiar({ ...estado.respuestas, [q.id]: b.dataset.v });
+        pintarPanel();
+      };
+    });
+    p.querySelectorAll('[data-cambiar]').forEach((b) => {
+      b.onclick = () => {
+        const r = {};
+        for (const x of R.respondidas(estado.respuestas)) { if (x.id === b.dataset.cambiar) break; r[x.id] = estado.respuestas[x.id]; }
+        estado.respuestas = r;
+        pintarPanel();
+      };
+    });
+    const g = $('#guardar');
+    if (g) g.onclick = () => {
+      estado.decisiones.set(clave(e), { e, respuestas: { ...estado.respuestas }, d: R.decidir(estado.respuestas) });
+      pintarPanel(); pintarLista(); pintarInforme();
+    };
+    const s = $('#siguiente');
+    if (s) s.onclick = () => { const L2 = todos(); const i = L2.indexOf(e); if (L2[i + 1]) seleccionar(L2[i + 1]); };
+    const em = $('#empezar');
+    if (em) em.onclick = () => { estado.respuestas = {}; pintarPanel(); };
+    const qu = $('#quitar');
+    if (qu) qu.onclick = () => {
+      estado.manuales = estado.manuales.filter((x) => x !== e);
+      estado.decisiones.delete(clave(e));
+      estado.sel = null;
+      pintarLista(); pintarLinea(); pintarPanel(); pintarInforme();
+    };
+  }
+
+  // ---------- informe ----------
+  function pintarInforme() {
+    const sec = $('#informe');
+    const L = [...estado.decisiones.values()].sort((a, b) => a.e.t - b.e.t);
+    sec.hidden = !L.length;
+    $('#decisiones').innerHTML = L.map((x) => {
+      const c = x.d.tarjeta === 'roja' ? '#ff4d4d' : x.d.tarjeta === 'amarilla' ? '#ffd400' : 'transparent';
+      return `<li><span class="chip" style="background:${c}"></span><button data-t="${x.e.t}">${reloj(x.e.t)}</button> ${esc(lineaInforme(x.d))}</li>`;
+    }).join('');
+    sec.querySelectorAll('[data-t]').forEach((b) => { b.onclick = () => { const e = todos().find((x) => x.t === +b.dataset.t); if (e) seleccionar(e); }; });
+  }
+
+  function lineaInforme(d) {
+    if (!d.falta) return `Sin falta. ${d.reanudacion}.`;
+    return `${d.motivo}. ${d.reanudacion}.` + (d.tarjeta ? ` Tarjeta ${d.tarjeta} a ${d.a}.` : ' Sin tarjeta.');
+  }
+
+  function textoInforme() {
+    const L = [...estado.decisiones.values()].sort((a, b) => a.e.t - b.e.t);
+    let s = `Informe de revisión — ${estado.nombre}\n${new Date().toLocaleString('es-ES')}\n\n`;
+    L.forEach((x, i) => {
+      s += `${i + 1}. ${reloj(x.e.t)} — ${lineaInforme(x.d)}\n`;
+      for (const r of R.respondidas(x.respuestas)) s += `   · ${r.pregunta} ${r.respuesta}\n`;
+      s += `   Motivo: ${x.d.porque.join(' ')}\n   ${x.d.regla}\n\n`;
+    });
+    return s + 'Generado con el Asistente arbitral (ayuda a la decisión; no sustituye al reglamento oficial).\n';
+  }
+
+  $('#descargar').onclick = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([textoInforme()], { type: 'text/plain;charset=utf-8' }));
+    a.download = 'informe-arbitral.txt';
+    a.click();
+  };
+  $('#copiar').onclick = async () => {
+    try { await navigator.clipboard.writeText(textoInforme()); $('#copiar').textContent = '✓ Copiado'; } catch (e) { $('#copiar').textContent = 'No se pudo copiar'; }
+    setTimeout(() => { $('#copiar').textContent = 'Copiar al portapapeles'; }, 2000);
+  };
+
+  // ---------- dibujo ----------
+  function rectVideo() {
+    const W = capa.width, H = capa.height;
+    const vw = video.videoWidth || 16, vh = video.videoHeight || 9;
+    const s = Math.min(W / vw, H / vh);
+    return { x: (W - vw * s) / 2, y: (H - vh * s) / 2, w: vw * s, h: vh * s, s };
+  }
+
+  function frameEn(t) {
+    const F = estado.frames;
+    if (!F.length || !estado.info) return null;
+    let lo = 0, hi = F.length - 1;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (F[m].t <= t) lo = m; else hi = m - 1; }
+    const a = F[lo], b = F[lo + 1];
+    const f = b && Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a;
+    return Math.abs(f.t - t) <= 1.2 / estado.info.hz ? f : null;
+  }
+
+  function vistaZoom() {
+    const e = estado.sel;
+    if (!e || !e.zona || !$('#zoom').checked) return null;
+    const [a, b] = tramo(e);
+    const t = video.currentTime;
+    if (t < a - 0.3 || t > b + 0.5) return null;
+    const vw = video.videoWidth, vh = video.videoHeight;
+    const k = vw / estado.info.w;
+    const z = e.zona.map((v) => v * k);
+    const cx = (z[0] + z[2]) / 2, cy = (z[1] + z[3]) / 2;
+    let w = Math.max((z[2] - z[0]) * 2.4, (z[3] - z[1]) * 2.2 * vw / vh, vw / 4);
+    w = Math.min(vw, w);
+    const h = w * vh / vw;
+    const x = Math.min(Math.max(0, cx - w / 2), vw - w), y = Math.min(Math.max(0, cy - h / 2), vh - h);
+    return { x, y, w, h };
+  }
+
+  function caja(c, rv, zoom, color, grosor, texto) {
+    const k = video.videoWidth / estado.info.w;
+    let [x1, y1, x2, y2] = c.map((v, i) => (i < 4 ? v * k : v));
+    if (zoom) {
+      const s = rv.w / zoom.w;
+      x1 = rv.x + (x1 - zoom.x) * s; x2 = rv.x + (x2 - zoom.x) * s;
+      y1 = rv.y + (y1 - zoom.y) * s; y2 = rv.y + (y2 - zoom.y) * s;
+    } else {
+      x1 = rv.x + x1 * rv.s; x2 = rv.x + x2 * rv.s; y1 = rv.y + y1 * rv.s; y2 = rv.y + y2 * rv.s;
     }
-    if (inst.balon) {
-      ctx.beginPath(); ctx.arc(X(inst.balon[0]), Y(inst.balon[1]), Math.max(3, escala * 0.45), 0, Math.PI * 2);
-      ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.strokeStyle = color; ctx.lineWidth = grosor;
+    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    if (texto) {
+      const dpr = window.devicePixelRatio || 1;
+      ctx.font = `bold ${13 * dpr}px system-ui, sans-serif`;
+      const tw = ctx.measureText(texto).width + 8 * dpr;
+      const ty = Math.max(rv.y, y1 - 18 * dpr);
+      ctx.fillStyle = color; ctx.fillRect(x1, ty, tw, 17 * dpr);
+      ctx.fillStyle = '#111'; ctx.fillText(texto, x1 + 4 * dpr, ty + 13 * dpr);
     }
   }
 
   function dibujar() {
-    if (!estado.jugada || !ancho) return;
-    dibujarCampo();
-    const parado = !estado.reproduciendo;
-    if (parado && estado.verControl && estado.rejilla) dibujarControl();
-    dibujarLineas();
-    const inst = instante(estado.t);
-    const an = parado ? estado.analisis : null;
-    if (an && an.portador) {
-      if (estado.vista === 'ataque') dibujarOpciones(an); else dibujarDefensa(an);
-    }
-    dibujarJugadores(inst, an && an.portador);
-    $('#reloj').textContent = fmt(estado.t / estado.jugada.hz, 1) + ' s';
-    $('#tiempo').value = estado.t;
-    const aviso = $('#aviso');
-    if (parado && an && !an.portador) { aviso.hidden = false; aviso.textContent = 'Ahora mismo nadie del equipo atacante controla el balón'; }
-    else aviso.hidden = true;
-  }
+    const dpr = window.devicePixelRatio || 1;
+    const W = Math.round(capa.clientWidth * dpr), H = Math.round(capa.clientHeight * dpr);
+    if (capa.width !== W || capa.height !== H) { capa.width = W; capa.height = H; }
+    ctx.clearRect(0, 0, W, H);
+    const t = video.currentTime;
+    $('#reloj').textContent = reloj(t);
+    if (isFinite(video.duration)) $('#linea-cursor').style.left = `${(t / video.duration) * 100}%`;
+    $('#play').textContent = video.paused ? '▶' : '❚❚';
 
-  // ---------- Panel ----------
-  function nombreReal(an) {
-    const r = an.real;
-    if (!r) return null;
-    if (r.tipo === 'perdida') return 'Perdió el balón';
-    if (r.tipo === 'tiro') return 'Tiró';
-    const rec = estado.jugada.jugadores.find((j) => j.id === r.a);
-    return `Pasó al ${rec ? rec.dorsal : '?'}`;
-  }
-
-  function pintarPanel() {
-    const caja = $('#analisis');
-    const j = estado.jugada;
-    const cab = `<h2>Partido ${j.partido} · Min ${j.minuto} · ${j.equipo}</h2>
-      <div class="meta">Acaba en: <b>${j.resultado.toLowerCase()}</b> · Segundo ${fmt(estado.t / j.hz, 1)} de la jugada</div>`;
-    if (estado.reproduciendo) {
-      caja.innerHTML = cab + '<p class="vacio">Reproduciendo… Pausa en cualquier momento para ver las opciones.</p>';
-      return;
+    // bucle de la jugada
+    const e = estado.sel;
+    if (e && $('#bucle').checked && !video.paused) {
+      const [a, b] = tramo(e);
+      if (t > b) video.currentTime = a;
     }
-    const an = estado.analisis;
-    if (!an) { caja.innerHTML = cab; return; }
-    if (!an.portador) {
-      caja.innerHTML = cab + `<p class="vacio">En este instante el balón está en el aire o disputado, así que no hay una decisión que analizar.<br>
-        <button id="irSiguiente">Ir al siguiente momento con balón controlado</button></p>`;
-      $('#irSiguiente').onclick = irSiguienteControlado;
-      return;
+    if (!video.videoWidth || !estado.info) { requestAnimationFrame(dibujar); return; }
+    const rv = rectVideo();
+    const zoom = vistaZoom();
+    $('#etiqueta-zoom').hidden = !zoom;
+    if (zoom) {
+      ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+      ctx.drawImage(video, zoom.x, zoom.y, zoom.w, zoom.h, rv.x, rv.y, rv.w, rv.h);
     }
-    const { portador, opcs, idxReal, real } = an;
-    const mejor = opcs[0];
-    let ver = '';
-    if (real) {
-      const nom = nombreReal(an);
-      const cuando = real.antes > 0.6 ? ` (${fmt(real.antes, 1)} s después)` : '';
-      if (idxReal === 0) {
-        ver = `<div class="veredicto bien"><b>${nom}${cuando}:</b> eligió la mejor opción según el modelo.</div>`;
-      } else if (idxReal > 0) {
-        const o = opcs[idxReal];
-        const dif = mejor.ve - o.ve;
-        const clase = dif < 0.01 ? 'bien' : dif < 0.04 ? 'regular' : 'mal';
-        ver = `<div class="veredicto ${clase}"><b>${nom}${cuando}:</b> fue la opción nº ${idxReal + 1} de ${opcs.length}.
-          ${dif < 0.01 ? 'Prácticamente igual de buena que la mejor.' : `La mejor era <b>${mejor.etiqueta.toLowerCase()}</b>: ${fmt(dif)} goles esperados más.`}</div>`;
-      } else {
-        ver = `<div class="veredicto regular"><b>${nom}${cuando}.</b> La mejor opción era <b>${mejor.etiqueta.toLowerCase()}</b>.</div>`;
+    const f = frameEn(t);
+    if (f && f.ids) {
+      if ($('#cajas').checked) {
+        f.p.forEach((c, i) => caja(c, rv, zoom, 'rgba(255,255,255,.7)', 1.2 * dpr, null));
+        (f.b || []).forEach((c) => caja(c, rv, zoom, '#ffd400', 1.5 * dpr, null));
+      }
+      if (e && !e.manual) {
+        const [a, b] = tramo(e);
+        if (t >= a - 0.3 && t <= b + 0.5) {
+          f.p.forEach((c, i) => {
+            if (f.ids[i] === e.cae) caja(c, rv, zoom, '#ff4d4d', 3 * dpr, 'cae');
+            else if (f.ids[i] === e.rival) caja(c, rv, zoom, '#ffa53a', 3 * dpr, e.contacto ? 'contacto' : 'cerca');
+          });
+        }
       }
     }
-
-    const maxVe = Math.max(0.001, ...opcs.map((o) => o.ve));
-    let html = cab + `<div class="meta">Con balón: <b style="color:${COL.at}">nº ${portador.dorsal}</b> · ${fmt(Math.hypot(portador.vx, portador.vy), 1)} m/s</div>` + ver;
-
-    if (estado.vista === 'ataque') {
-      html += opcs.map((o, i) => `
-        <div class="opcion ${i === 0 ? 'mejor' : ''} ${i === idxReal ? 'real' : ''} ${i === estado.resaltada ? 'resaltada' : ''}" data-i="${i}">
-          <span class="n">${i + 1}</span>
-          <span class="nom">${o.etiqueta}</span>
-          <span class="ve" title="Valor esperado en goles">${o.ve >= 0 ? '+' : ''}${fmt(o.ve, 3)}</span>
-          <span class="barras"><span>Éxito ${pct(o.exito)}</span><span class="barra"><b style="width:${Math.max(0, o.ve) / maxVe * 100}%"></b></span></span>
-          <span class="det">${o.detalle}</span>
-        </div>`).join('');
-      html += `<div class="leyenda"><span>Número de la derecha = valor esperado (goles)</span><span><i style="background:${COL.bien}"></i>mejor opción</span><span>— — conducir</span></div>`;
-    } else {
-      const d = an.def;
-      html += `<div class="defensa">
-        <h3>Presión al portador</h3>
-        <p>${d.presion ? `El <b>${d.presion.dorsal}</b> puede llegar a presionar en <b>${fmt(d.tPresion, 1)} s</b>.` : 'Nadie puede presionar.'}
-        ${d.tPresion > 1.2 ? ' Llega tarde: el portador tiene tiempo para decidir.' : ''}</p>
-        <h3>Peligros que cerrar</h3>
-        <ul>${d.peligros.map((p, i) => `<li><b>${i + 1}. ${p.opcion.etiqueta}</b> (${pct(p.opcion.exito)} de éxito, ${fmt(p.opcion.ve, 3)} goles esperados).<br>
-          ${!p.defensor ? 'Nadie puede cerrarlo.' : p.tiempo <= 1.5 ? `El <b>${p.defensor.dorsal}</b> debería ${p.como} (llega en ${fmt(p.tiempo, 1)} s).` : `Nadie llega a tiempo; el más cercano es el <b>${p.defensor.dorsal}</b> (${fmt(p.tiempo, 1)} s): hay que anticiparse antes.`}</li>`).join('') || '<li>No hay pases peligrosos.</li>'}</ul>
-        <p class="meta">En el campo: flechas azules = movimiento recomendado; líneas rojas = pases peligrosos.</p>
-      </div>`;
+    // aviso del momento clave
+    if (e && Math.abs(t - e.t) < 0.25) {
+      ctx.fillStyle = 'rgba(255,77,77,.85)';
+      ctx.font = `bold ${15 * dpr}px system-ui, sans-serif`;
+      const txt = e.manual ? 'MOMENTO MARCADO' : e.contacto ? 'CONTACTO' : 'CAÍDA';
+      const tw = ctx.measureText(txt).width;
+      ctx.fillRect(W - tw - 26 * dpr, 10 * dpr, tw + 16 * dpr, 24 * dpr);
+      ctx.fillStyle = '#fff'; ctx.fillText(txt, W - tw - 18 * dpr, 27 * dpr);
     }
-    caja.innerHTML = html;
-    caja.querySelectorAll('.opcion').forEach((el) => {
-      el.addEventListener('mouseenter', () => { estado.resaltada = +el.dataset.i; dibujar(); });
-      el.addEventListener('mouseleave', () => { estado.resaltada = -1; dibujar(); });
-      el.addEventListener('click', () => { estado.resaltada = estado.resaltada === +el.dataset.i ? -1 : +el.dataset.i; dibujar(); pintarPanel(); });
-    });
+    requestAnimationFrame(dibujar);
   }
 
-  function irSiguienteControlado() {
-    const n = estado.jugada.fotogramas.length;
-    for (let t = Math.round(estado.t) + 1; t < n; t++) {
-      if (portadorDe(instante(t))) { pausarEn(t); return; }
-    }
+  // ---------- controles ----------
+  function ponerVelocidad(v) {
+    video.playbackRate = v;
+    document.querySelectorAll('.vel').forEach((b) => b.classList.toggle('activo', +b.dataset.v === v));
   }
-
-  // ---------- Momentos clave ----------
-  function momentosClave(j) {
-    const m = [];
-    for (const e of j.eventos) {
-      if (e.eq !== 'at') continue;
-      const rec = (id) => j.jugadores.find((p) => p.id === id);
-      if (e.tipo === 'PASS' && e.f != null && e.a) {
-        const r = rec(e.a);
-        m.push({ t: Math.min(j.fotogramas.length - 1, e.f + 0.6), txt: `Recibe el ${r ? r.dorsal : '?'}` });
-      } else if (e.tipo === 'SHOT') {
-        m.push({ t: Math.max(0, e.i - 1.5), txt: 'Justo antes del tiro', tiro: true });
-      }
-    }
-    return m.filter((x) => x.t >= 0 && x.t < j.fotogramas.length).sort((a, b) => a.t - b.t);
-  }
-
-  function pintarMomentos() {
-    const j = estado.jugada;
-    const n = j.fotogramas.length - 1;
-    const ms = momentosClave(j);
-    $('#marcas').innerHTML = ms.map((m) => `<i class="${m.tiro ? 'tiro' : ''}" style="left:${m.t / n * 100}%"></i>`).join('');
-    const caja = $('#momentos');
-    caja.innerHTML = '';
-    ms.forEach((m) => {
-      const b = document.createElement('button');
-      b.textContent = `${fmt(m.t / j.hz, 1)} s · ${m.txt}`;
-      b.onclick = () => pausarEn(m.t);
-      caja.appendChild(b);
-    });
-    return ms;
-  }
-
-  // ---------- Control de reproducción ----------
-  function pausarEn(t) {
-    estado.reproduciendo = false;
-    estado.t = Math.round(t);
-    estado.resaltada = -1;
-    $('#play').textContent = '▶';
-    analizar(); dibujar(); pintarPanel();
-  }
-
-  function play() {
-    if (estado.t >= estado.jugada.fotogramas.length - 1) estado.t = 0;
-    estado.reproduciendo = true;
-    estado.ultimoTick = performance.now();
-    $('#play').textContent = '❚❚';
-    pintarPanel();
-    requestAnimationFrame(tick);
-  }
-
-  function tick(ahora) {
-    if (!estado.reproduciendo) return;
-    const dt = (ahora - estado.ultimoTick) / 1000;
-    estado.ultimoTick = ahora;
-    estado.t += dt * estado.jugada.hz * estado.velocidad;
-    const fin = estado.jugada.fotogramas.length - 1;
-    if (estado.t >= fin) { pausarEn(fin); return; }
-    dibujar();
-    requestAnimationFrame(tick);
-  }
-
-  $('#play').onclick = () => (estado.reproduciendo ? pausarEn(estado.t) : play());
-  const slider = $('#tiempo');
-  slider.addEventListener('input', () => {
-    estado.reproduciendo = false; $('#play').textContent = '▶';
-    estado.t = +slider.value; estado.analisis = null; estado.rejilla = null; dibujar();
-    clearTimeout(slider._t); slider._t = setTimeout(() => pausarEn(estado.t), 120);
+  document.querySelectorAll('.vel').forEach((b) => { b.onclick = () => ponerVelocidad(+b.dataset.v); });
+  const alternar = () => (video.paused ? video.play().catch(() => {}) : video.pause());
+  $('#play').onclick = alternar;
+  capa.onclick = alternar;
+  const paso = (d) => { video.pause(); video.currentTime = Math.max(0, video.currentTime + d / 25); };
+  $('#atras').onclick = () => paso(-1);
+  $('#adelante').onclick = () => paso(1);
+  $('#marcar').onclick = () => {
+    video.pause();
+    const t = video.currentTime;
+    const e = { tipo: 'manual', manual: true, texto: 'Jugada marcada a mano', t, tCaida: t, puntos: 0, zona: null };
+    estado.manuales.push(e);
+    seleccionar(e, false);
+  };
+  $('#otro').onclick = () => {
+    if (estado.analizando) estado.analizando.parar = true;
+    video.pause();
+    $('#revision').hidden = true; $('#informe').hidden = true; $('#inicio').hidden = false;
+    $('#archivo').value = '';
+  };
+  $('#archivo').onchange = (ev) => { const f = ev.target.files[0]; if (f) abrirArchivo(f); };
+  document.addEventListener('keydown', (ev) => {
+    if ($('#revision').hidden || /input|select|textarea/i.test(ev.target.tagName)) return;
+    if (ev.code === 'Space') { ev.preventDefault(); alternar(); }
+    else if (ev.code === 'ArrowLeft') { ev.preventDefault(); paso(-1); }
+    else if (ev.code === 'ArrowRight') { ev.preventDefault(); paso(1); }
   });
-  document.addEventListener('keydown', (e) => {
-    if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
-    if (e.code === 'Space') { e.preventDefault(); $('#play').click(); }
-    if (e.code === 'ArrowRight') pausarEn(Math.min(estado.jugada.fotogramas.length - 1, Math.round(estado.t) + 1));
-    if (e.code === 'ArrowLeft') pausarEn(Math.max(0, Math.round(estado.t) - 1));
-  });
-  document.querySelectorAll('[data-vista]').forEach((b) => b.addEventListener('click', () => {
-    document.querySelectorAll('[data-vista]').forEach((x) => x.classList.toggle('activo', x === b));
-    estado.vista = b.dataset.vista; dibujar(); pintarPanel();
-  }));
-  $('#verControl').onchange = (e) => { estado.verControl = e.target.checked; dibujar(); };
-  $('#verVel').onchange = (e) => { estado.verVel = e.target.checked; dibujar(); };
-  $('#velocidad').onchange = (e) => { estado.velocidad = +e.target.value; };
+  video.addEventListener('durationchange', pintarLinea);
 
-  function cargar(i) {
-    estado.jugada = JUGADAS[i];
-    sel.value = i;
-    slider.max = estado.jugada.fotogramas.length - 1;
-    const ms = pintarMomentos();
-    // empezar en la última recepción antes del tiro: la decisión que llevó al tiro
-    const tiro = ms.find((m) => m.tiro);
-    const previas = ms.filter((m) => !m.tiro && (!tiro || m.t < tiro.t));
-    const inicio = previas.length ? previas[previas.length - 1].t : 0;
-    pausarEn(inicio);
-    const url = new URL(location.href); url.hash = estado.jugada.id; history.replaceState(null, '', url);
-  }
-
-  redimensionar();
-  const desdeUrl = JUGADAS.findIndex((j) => '#' + j.id === location.hash);
-  cargar(desdeUrl >= 0 ? desdeUrl : 0);
+  window.estadoArbitro = estado; // para depurar
+  pintarEjemplos();
+  requestAnimationFrame(dibujar);
 })();

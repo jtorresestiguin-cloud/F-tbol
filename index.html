@@ -3,85 +3,107 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Anticipar la jugada · Vídeo real</title>
-<link rel="stylesheet" href="css/estilo.css">
-<link rel="stylesheet" href="css/video.css">
+<title>Asistente arbitral · Revisión de faltas en vídeo</title>
+<meta name="description" content="Sube el vídeo de un partido: la app localiza choques y caídas, te deja revisarlos a cámara lenta y te guía con la Regla 12 hasta la decisión y la tarjeta.">
+<link rel="stylesheet" href="css/faltas.css">
 </head>
 <body>
 <header class="cabecera">
-  <div>
-    <h1>Anticipar la jugada <span>con datos</span></h1>
-    <p class="sub">Partido real. Dale a pausa en cualquier momento: verás sobre la imagen las opciones que tenía el jugador con balón, con qué probabilidad salían y cuál era la mejor.</p>
-  </div>
-  <a class="enlace" href="campo.html">Más jugadas en campo 2D →</a>
+  <h1>Asistente arbitral</h1>
+  <p>Encuentra las jugadas dudosas de un vídeo y decide con el reglamento en la mano.</p>
 </header>
 
-<main class="principal">
-  <section class="zona-campo">
-    <div class="escenario" id="escenario">
-      <video id="video" playsinline muted preload="auto" src="video/partido.mp4"></video>
-      <canvas id="capa" aria-label="Análisis dibujado sobre el vídeo"></canvas>
-      <div id="aviso" class="aviso" hidden></div>
-      <button id="grande" class="btn-grande" aria-label="Reproducir">▶</button>
-    </div>
-
-    <div class="controles">
-      <button id="play" class="btn-play" aria-label="Reproducir">▶</button>
-      <div class="linea-tiempo">
-        <input id="tiempo" type="range" min="0" max="61.6" step="0.1" value="0" aria-label="Momento del vídeo">
-        <div id="marcas" class="marcas"></div>
-      </div>
-      <span id="reloj" class="reloj">0:00</span>
-    </div>
-
-    <div class="opciones-vista">
-      <div class="segmentado" role="group" aria-label="Vista">
-        <button data-vista="ataque" class="activo">Ataque</button>
-        <button data-vista="defensa">Defensa</button>
-      </div>
-      <label><input type="checkbox" id="verMarcas" checked> Marcar jugadores</label>
-      <label><input type="checkbox" id="verControl"> Control del espacio</label>
-      <label>Velocidad
-        <select id="velocidad">
-          <option value="0.25">0,25×</option>
-          <option value="0.5" selected>0,5×</option>
-          <option value="1">1×</option>
-        </select>
+<main>
+  <!-- 1. Elegir vídeo -->
+  <section id="inicio" class="inicio">
+    <div class="paso-titulo"><span class="num">1</span> Elige un vídeo</div>
+    <div class="fuentes">
+      <label class="subir">
+        <input type="file" id="archivo" accept="video/*">
+        <span class="subir-icono" aria-hidden="true">⬆</span>
+        <strong>Subir un vídeo tuyo</strong>
+        <small>Partido, entrenamiento o jugada grabada con el móvil. Se analiza en tu dispositivo: no se envía a ningún sitio.</small>
       </label>
+      <div id="ejemplos" class="ejemplos"></div>
     </div>
-
-    <div class="momentos">
-      <span class="etq">Momentos para pausar:</span>
-      <div id="momentos"></div>
-    </div>
-    <p class="creditos" id="creditos"></p>
+    <details class="opciones">
+      <summary>Opciones del análisis</summary>
+      <label><input type="checkbox" id="preciso"> Más precisión con jugadores lejanos (3 veces más lento)</label>
+      <label>Analizar <select id="ritmo"><option value="5" selected>5 imágenes por segundo</option><option value="3">3 por segundo (más rápido)</option><option value="8">8 por segundo (más fino)</option></select></label>
+    </details>
   </section>
 
-  <aside class="panel">
-    <div id="analisis"></div>
-    <h3 class="titulo-mapa">Vista desde arriba</h3>
-    <canvas id="mapa" class="mapa" aria-label="Mapa del campo visto desde arriba"></canvas>
-    <p class="meta" id="nota-mapa"></p>
-  </aside>
+  <!-- 2. Revisión -->
+  <section id="revision" class="revision" hidden>
+    <div class="columna-video">
+      <div class="escenario" id="escenario">
+        <video id="video" playsinline preload="auto"></video>
+        <canvas id="capa"></canvas>
+        <div id="etiqueta-zoom" class="etiqueta-zoom" hidden>ZOOM</div>
+      </div>
+      <div class="linea" id="linea" title="Jugadas sospechosas y pitidos">
+        <div class="linea-analizado" id="linea-analizado"></div>
+        <div class="linea-progreso"></div>
+        <div class="linea-cursor" id="linea-cursor"></div>
+      </div>
+      <div class="controles">
+        <button id="play" class="btn" title="Reproducir / pausa (Espacio)">▶</button>
+        <button id="atras" class="btn" title="Imagen anterior (←)">⏮</button>
+        <button id="adelante" class="btn" title="Imagen siguiente (→)">⏭</button>
+        <span id="reloj" class="reloj">0:00.0</span>
+        <div class="grupo" role="group" aria-label="Velocidad">
+          <button class="btn vel" data-v="0.25">¼×</button>
+          <button class="btn vel" data-v="0.5">½×</button>
+          <button class="btn vel activo" data-v="1">1×</button>
+        </div>
+        <label class="interruptor"><input type="checkbox" id="zoom" checked> Zoom</label>
+        <label class="interruptor"><input type="checkbox" id="bucle" checked> Repetir jugada</label>
+        <label class="interruptor"><input type="checkbox" id="cajas"> Ver detecciones</label>
+        <button id="marcar" class="btn btn-sec" title="Revisar el momento actual aunque la app no lo haya marcado">＋ Marcar jugada aquí</button>
+        <button id="otro" class="btn btn-sec">Cambiar de vídeo</button>
+      </div>
+      <div id="estado" class="estado"></div>
+      <p class="leyenda"><span class="punto rojo"></span>contacto y caída <span class="punto naranja"></span>caída con un rival cerca <span class="punto gris"></span>caída sola o marcada a mano <span class="pito">▼</span> pitido</p>
+    </div>
+
+    <aside class="columna-panel">
+      <div class="paso-titulo"><span class="num">2</span> Jugadas para revisar</div>
+      <ol id="lista" class="lista"></ol>
+      <div id="panel" class="panel"></div>
+    </aside>
+  </section>
+
+  <!-- 3. Informe -->
+  <section id="informe" class="informe" hidden>
+    <div class="paso-titulo"><span class="num">3</span> Decisiones tomadas</div>
+    <ol id="decisiones" class="decisiones"></ol>
+    <div class="acciones">
+      <button id="descargar" class="btn btn-sec">Descargar informe</button>
+      <button id="copiar" class="btn btn-sec">Copiar al portapapeles</button>
+    </div>
+  </section>
+
+  <details class="explicacion">
+    <summary>¿Cómo funciona y qué límites tiene?</summary>
+    <ol class="pasos">
+      <li><b>Detección.</b> Un modelo de visión (YOLOX) localiza a cada persona y el balón varias veces por segundo, en tu propio navegador.</li>
+      <li><b>Seguimiento.</b> Une a cada jugador de una imagen con la siguiente para saber cómo se mueve.</li>
+      <li><b>Jugadas sospechosas.</b> Marca cuando un jugador pasa de estar de pie a estar en el suelo en menos de un segundo, sobre todo si justo antes estaba pegado a un rival. También escucha el sonido por si hay un <b>pitido</b>.</li>
+      <li><b>Revisión.</b> La jugada se repite en bucle, a cámara lenta y con zoom sobre los jugadores implicados.</li>
+      <li><b>Decisión.</b> Respondes unas preguntas (¿hubo contacto?, ¿cómo fue?, ¿dónde?, ¿qué impidió?) y la app aplica la <b>Regla 12</b> de las Reglas de Juego de la IFAB: falta o no, reanudación y tarjeta, con el porqué.</li>
+    </ol>
+    <p><b>Límites.</b> La app no decide sola si hay falta: eso exige valorar la intención, la intensidad y el contexto, y es criterio del árbitro. Puede marcar caídas sin falta (un resbalón, el portero que se lanza) y no ver faltas sin caída (agarrones, empujones): para esas usa «Marcar jugada aquí». Un pitido puede ser por otra cosa. No cubre las manos ni el fuera de juego. En competición oficial manda siempre el reglamento vigente.</p>
+  </details>
 </main>
 
-<details class="explicacion" open>
-  <summary>¿Cómo se ha sacado esto de un vídeo?</summary>
-  <div>
-    <ol class="pasos">
-      <li><b>Detectar personas y balón</b> en cada fotograma con un modelo de visión abierto (YOLOX).</li>
-      <li><b>Separar equipos</b> por el color de la camiseta: celeste, azul marino, portero y árbitro.</li>
-      <li><b>Calibrar el campo</b>: con la línea de medio campo, el círculo central y las porterías se calcula dónde está la cámara (a unos 2 m de altura, en la banda) y hacia dónde mira. Así cada píxel del césped se convierte en metros.</li>
-      <li><b>Seguir la cámara</b>: se emparejan puntos del fondo (árboles, vallas) entre fotogramas para saber cuánto gira y hace zoom.</li>
-      <li><b>Seguir a cada jugador</b> y calcular su velocidad.</li>
-      <li><b>Analizar</b> con los mismos modelos que la vista 2D: control del espacio, probabilidad de pase, de gol (xG) y de conducir.</li>
-    </ol>
-    <p class="nota"><b>Límites.</b> La cámara solo ve una parte del campo: los jugadores que no salen en el plano no cuentan, y eso puede hacer que una opción parezca más fácil de lo que era. Las medidas tienen un error de 1 a 3 metros. No se reconocen los dorsales: los compañeros del que lleva el balón se marcan con letras (A, B, C…) y los rivales con números. En los últimos 18 segundos quien grababa se movió y la calibración deja de ser fiable, así que ese tramo no se analiza.</p>
-  </div>
-</details>
+<footer class="pie" id="pie"></footer>
 
-<script src="datos/video.js"></script>
-<script src="js/modelos.js"></script>
-<script src="js/video.js"></script>
+<script src="vendor/ort/ort.wasm.min.js"></script>
+<script src="js/reglamento.js"></script>
+<script src="js/sospechas.js"></script>
+<script src="js/silbato.js"></script>
+<script src="js/deteccion.js"></script>
+<script src="ejemplos/ejemplos.js"></script>
+<script src="js/app.js"></script>
 </body>
 </html>

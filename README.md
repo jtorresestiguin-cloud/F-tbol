@@ -1,68 +1,47 @@
-# Anticipar la jugada con datos (fútbol)
+# Asistente arbitral: revisión de faltas en vídeo
 
-Analizador táctico sobre **vídeo real**. Al **pausar** el partido, la app dibuja encima de la imagen:
+Sube el vídeo de un partido. La app:
 
-- quién lleva el balón;
-- sus opciones: **tirar**, **pasar** a cada compañero (A, B, C…) y **conducir**, con la **probabilidad de éxito** de cada una y la mejor marcada;
-- en la vista **Defensa**: quién debe presionar al portador y qué defensor debe cerrar cada pase peligroso;
-- el **control del espacio** (qué zonas domina cada equipo) y un minimapa del campo.
+1. **Localiza las jugadas sospechosas.** Detecta a los jugadores con un modelo de visión, sigue su movimiento y marca cuándo uno **cae al suelo**, sobre todo si justo antes estaba **en contacto con un rival**. También busca el **pitido** del árbitro en el sonido.
+2. **Te deja revisarlas como en el VAR.** Repetición en bucle, a cámara lenta (½×, ¼×), imagen a imagen y con **zoom** automático sobre los jugadores implicados.
+3. **Te guía con el reglamento.** Respondes unas preguntas (¿hubo contacto?, ¿qué acción fue?, ¿imprudente, temeraria o con fuerza excesiva?, ¿dentro del área?, ¿evitó una ocasión manifiesta de gol?, ¿hubo ventaja?) y la app aplica la **Regla 12** de la IFAB. Te da la decisión técnica (sin falta, tiro libre directo o indirecto, penalti) y la disciplinaria (sin tarjeta, amarilla o roja), y explica el porqué.
+4. **Genera un informe** con todas las decisiones, para descargar o copiar.
 
-## Páginas
+El vídeo **no sale del dispositivo**: todo se calcula en el navegador.
 
-| Página | Qué es |
+## Cómo usarla
+
+- **En internet:** GitHub → *Settings* → *Pages* → *Deploy from a branch* → rama `claude/modest-hawking-xcfygk`, carpeta `/ (root)`. Se abre en `https://<usuario>.github.io/F-tbol/`.
+- **En local:** hace falta un servidor (con doble clic el navegador no deja cargar el modelo), por ejemplo `npx http-server -p 8000` y abrir `http://localhost:8000`.
+
+Atajos: `Espacio` = reproducir/pausa · `←` `→` = imagen anterior/siguiente. Con «Marcar jugada aquí» puedes revisar cualquier momento aunque la app no lo haya marcado, como un agarrón o un empujón sin caída.
+
+Funciona mejor con planos abiertos y cámara estable. Los vídeos de móvil en MP4 van bien. En vídeos largos el análisis tarda: más o menos lo que dura el vídeo con un ordenador normal, y el doble o más en un móvil. Puedes ir revisando jugadas mientras termina.
+
+## Qué hay en el repositorio
+
+| Archivo | Qué hace |
 |---|---|
-| `index.html` | **Vídeo real** (partido amateur, licencia libre) con el análisis dibujado encima. |
-| `campo.html` | Vista 2D con 46 jugadas de datos profesionales (Metrica Sports). |
+| `index.html`, `css/faltas.css`, `js/app.js` | La página: vídeo, línea de tiempo, revisión y asistente. |
+| `js/reglamento.js` | Preguntas y decisión según la Regla 12 (faltas, juego brusco grave, conducta violenta, ocasión manifiesta de gol, ataque prometedor, ventaja, simulación). |
+| `js/sospechas.js` | Seguimiento de jugadores, caídas, contactos y cambios de plano, para dar una lista de jugadas con su grado de sospecha. |
+| `js/silbato.js` | Busca pitidos: tonos casi puros y fuertes entre 2 y 5 kHz. |
+| `js/deteccion.js` | Ejecuta el detector YOLOX-Tiny en el navegador con ONNX Runtime Web. |
+| `ejemplos/` | Vídeos de ejemplo con el análisis ya hecho. |
+| `pruebas/` | Pruebas del asistente: `node pruebas/reglamento.test.js`. |
+| `herramientas/` | Scripts para preparar los ejemplos. |
 
-Para verla en internet: GitHub → *Settings* → *Pages* → *Deploy from a branch* → rama `claude/modest-hawking-xcfygk`, carpeta `/ (root)`.
-En local hace falta un servidor que permita saltar en el vídeo, por ejemplo `npx http-server -p 8000`.
+## Límites (importante)
 
-Atajos: `Espacio` = reproducir/pausar · `←` `→` = avanzar/retroceder. Pulsa sobre un jugador para darle el balón.
+- **La app no decide sola si hay falta.** Para eso hay que valorar la intención, la intensidad y el contexto, y esa valoración es el criterio del árbitro. La app encuentra y enseña las jugadas, y aplica el reglamento a lo que tú ves.
+- Puede marcar caídas que no son falta (un resbalón, el portero que se lanza) y no ver faltas sin caída (agarrones, empujones, manos).
+- En las retransmisiones de TV los cambios de plano y las repeticiones confunden al detector; se descartan cuando se notan.
+- El asistente cubre las faltas con contacto o con intento de contacto, la obstrucción, el juego peligroso y la simulación. **No** cubre las manos, el fuera de juego ni las faltas del portero con las manos.
+- Es una ayuda para formarse y repasar partidos. En competición oficial manda siempre el reglamento vigente de la IFAB y de tu federación.
 
-## Del vídeo a los datos
+## Créditos
 
-Todo sale del propio vídeo, sin datos externos (detalles en `herramientas/video/LEEME.md`):
-
-1. **Detección** de personas y balón con YOLOX (código abierto).
-2. **Calibración de la cámara** con la línea de medio campo, el círculo central y la portería, y **seguimiento** de su giro y zoom.
-3. **Equipos** por color de la camiseta, **seguimiento** de cada jugador y cálculo de velocidades.
-4. Los mismos modelos de `js/modelos.js` analizan cada momento en el navegador.
-
-**Límites:** la cámara no ve todo el campo, así que solo se analiza a los jugadores visibles. Las posiciones tienen 1–3 m de error, más en la zona lejana. No se leen los dorsales. Solo se analizan los primeros 43 s; después quien graba se mueve y la calibración deja de valer.
-
-## Créditos del vídeo
-
-«2026-10-24 2160p120 Fußballmatch 1. FC Hofer Filmtage vs. Hofer Filmwelt», de **PantheraLeo1359531**, en [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:2026-10-24_2160p120_Fu%C3%9Fballmatch_1._FC_Hofer_Filmtage_vs._Hofer_Filmwelt_a7RVI_C0108FIX.webm), con licencia [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/deed.es). La copia de `video/` es una versión recodificada que se comparte con la misma licencia (ver `video/LEEME.md`).
-
-## Vista 2D: datos
-
-46 jugadas que terminan en tiro (11 goles) de los dos partidos de ejemplo de
-[Metrica Sports](https://github.com/metrica-sports/sample-data): posición de los 22 jugadores y del balón a 25 Hz, más los eventos (pases, tiros…).
-
-Para regenerarlas:
-
-```bash
-git clone https://github.com/metrica-sports/sample-data
-pip install numpy pandas
-python3 herramientas/preparar_datos.py sample-data/data
-```
-
-## Modelos (`js/modelos.js`)
-
-| Pieza | Qué hace |
-|---|---|
-| Control del espacio | Modelo de Spearman (2017), como en la implementación abierta de Laurie Shaw (Friends of Tracking): tiempo de llegada de cada jugador según posición, velocidad y reacción (0,7 s, 5 m/s). |
-| xG del tiro | Regresión logística de distancia y ángulo, corregida por defensores en la trayectoria, presión sobre el tirador y posición del portero. |
-| Pase | Probabilidad de que el receptor controle el balón en el destino × probabilidad de que nadie lo corte en la línea (raso) o de controlarlo (por alto). |
-| Conducción | ¿Llega algún defensor a cerrar antes de avanzar 7 m? |
-| Valor de zona | Amenaza aproximada de tener el balón en cada punto (estilo xT). |
-| Valor esperado | Éxito × valor de la zona de destino − fallo × lo que gana el rival al recuperar ahí. |
-
-Son modelos simplificados: indican tendencias, no certezas. No tienen en cuenta la calidad individual ni la pierna buena.
-
-## Próximos pasos
-
-1. Leer dorsales y unir el seguimiento cuando un jugador sale de plano.
-2. Calibrar los modelos con más partidos (xG con datos abiertos de StatsBomb, xT real).
-3. Perfiles por jugador (porcentaje de acierto en pase y tiro).
-4. Exportar clips con el análisis dibujado para las charlas.
+- Vídeos de ejemplo: ver `ejemplos/LEEME.md`.
+- Detector: [YOLOX](https://github.com/Megvii-BaseDetection/YOLOX) (Megvii, Apache-2.0).
+- Motor: [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) (Microsoft, MIT).
+- Reglamento: Reglas de Juego de la IFAB, Regla 12 (resumen propio, no es el texto oficial).
