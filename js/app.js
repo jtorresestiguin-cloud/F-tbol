@@ -23,6 +23,7 @@
     analizadoHasta: 0,
     verif: new Map(),
     equipos: null,
+    claves: new Map(), // fotogramas clave ya recortados, por jugada
   };
 
   // ---------- utilidades ----------
@@ -51,11 +52,13 @@
     }
   }
 
+  $('#ciega').onchange = () => pintarPanel();
+
   function reiniciar(nombre) {
     if (estado.analizando) estado.analizando.parar = true;
     Object.assign(estado, {
       nombre, archivo: null, frames: [], info: null, eventos: [], manuales: [], pitidos: [],
-      sel: null, respuestas: {}, decisiones: new Map(), analizando: null, analizadoHasta: 0, verif: new Map(), equipos: null,
+      sel: null, respuestas: {}, decisiones: new Map(), analizando: null, analizadoHasta: 0, verif: new Map(), equipos: null, claves: new Map(),
     });
     $('#inicio').hidden = true;
     $('#revision').hidden = false;
@@ -181,6 +184,11 @@
 
   function aplicarVerif(e, v) {
     e.verificacion = v;
+    if (v.caida && !v.caida.cae) {
+      // la postura no ve una caída: probablemente un falso aviso (se agacha, gira, o la caja se deformó)
+      e.texto += ' · la postura no confirma la caída';
+      e.puntos = Math.min(e.puntos, 30);
+    }
     if (!v.fiable) return;
     if (v.contacto) {
       e.tipo = 'contacto';
@@ -250,6 +258,8 @@
     // (o el que cae se ve bien y no hay ningún rival cerca)
     const fiable = validas >= Math.max(3, 0.5 * muestras.length) || (validas === 0 && soloCae >= Math.max(3, 0.6 * muestras.length));
     const UMBRAL = 0.06; // unos 10 cm en un jugador de 1,70 m
+    const cp = S.caidaPostura(poses.map((x) => x.cae));
+    const caida = cp && poses.filter((x) => x.cae).length >= 3 ? cp : null;
     const contacto = !!(fiable && mejor && mejor.d < UMBRAL);
     return {
       fiable, contacto, poses,
@@ -260,6 +270,7 @@
       punto: mejor && contacto ? mejor.punto.map((x) => x / k) : null,
       rival: mejor ? mejor.rival : null,
       altura: Math.round(altura),
+      caida,
     };
   }
 
@@ -341,6 +352,7 @@
   }
 
   function resumen(d) {
+    if (d.concluyente === false) return 'No concluyente';
     if (!d.falta) return 'Sin falta';
     const t = d.tarjeta === 'roja' ? 'roja' : d.tarjeta === 'amarilla' ? 'amarilla' : 'sin tarjeta';
     return `${d.reanudacion.split(' donde')[0]}, ${t}`;
@@ -368,6 +380,90 @@
     return estado.sel && !estado.sel.manual ? S.sugerencias(estado.sel) : { notas: [] };
   }
 
+  function notasApp(e, sug) {
+    const notas = [...sug.notas];
+    if (e.pitido !== undefined) notas.push(`Se oye un pitido en ${reloj(e.pitido)}.`);
+    return notas;
+  }
+
+  /** ¿Coincide lo que respondió el árbitro sobre el contacto con lo que midió la app? */
+  function comparar(e, sug, r) {
+    if (e.manual || !sug.contacto || !r.contacto) return null;
+    const ve = sug.contacto === 'si' ? 'contacto' : 'ningún contacto';
+    if (r.contacto === 'nose') return { ok: true, texto: `La app midió ${ve}, pero tú no lo ves claro: con esta imagen es razonable no cambiar la decisión del campo.` };
+    const tuyo = r.contacto === 'si' ? 'si' : r.contacto === 'nada' ? 'nada' : null;
+    if (!tuyo) return null;
+    const fuente = e.verificacion && e.verificacion.fiable ? 'con la postura' : 'por la posición de los jugadores';
+    return tuyo === sug.contacto
+      ? { ok: true, texto: `Coincides con la app: midió ${ve} ${fuente}.` }
+      : { ok: false, texto: `No coincides con la app: midió ${ve} ${fuente}. Vuelve a mirar los fotogramas clave antes de guardar.` };
+  }
+
+  // ---------- fotogramas clave: antes, choque y suelo ----------
+  function tiemposClave(e) {
+    const v = e.verificacion;
+    const t0 = e.tInicio ?? e.t;
+    const tc = v && v.contacto && v.t != null ? v.t : t0 + 0.15;
+    return [
+      { t: Math.max(0, t0 - 0.5), n: 'Antes' },
+      { t: tc, n: v && v.contacto ? 'Contacto' : e.tipo === 'cerca' ? 'Choque' : 'Empieza a caer' },
+      { t: e.tCaida ?? e.t + 0.6, n: 'En el suelo' },
+    ];
+  }
+
+  let vClaves = null;
+  async function recortes(e) {
+    const k0 = clave(e);
+    if (estado.claves.has(k0)) return estado.claves.get(k0);
+    if (!vClaves) { vClaves = document.createElement('video'); vClaves.muted = true; vClaves.playsInline = true; vClaves.preload = 'auto'; }
+    if (vClaves.src !== video.currentSrc) {
+      vClaves.src = video.currentSrc;
+      await new Promise((ok) => vClaves.addEventListener('loadeddata', ok, { once: true }));
+    }
+    const vw = vClaves.videoWidth, vh = vClaves.videoHeight, k = vw / estado.info.w;
+    // encuadre: centrado en el que cae en cada momento (la cámara puede moverse), mismo tamaño en los tres
+    const T = tiemposClave(e);
+    const caja = (t) => { for (const dt of [0, -0.1, 0.1, -0.2, 0.2, -0.3, 0.3]) { const f = frameEn(t + dt); const b = f && cajaDe(f, e.cae); if (b) return b; } return null; };
+    const cajas = T.map((c) => caja(c.t));
+    const hay = cajas.filter(Boolean);
+    const alto = hay.length ? Math.max(...hay.map((b) => b[3] - b[1])) * k : vh / 3;
+    let w = Math.min(vw, Math.max(alto * 2.4 * 4 / 3, 160));
+    const h = Math.min(vh, w * 3 / 4); w = h * 4 / 3;
+    const zona = (e.zona || [0, 0, estado.info.w, estado.info.h]).map((v) => v * k);
+    const out = [];
+    for (let i = 0; i < T.length; i++) {
+      const c = T[i];
+      const b = cajas[i] || hay[0];
+      const [cx, cy] = b ? [(b[0] + b[2]) / 2 * k, (b[1] + b[3]) / 2 * k] : [(zona[0] + zona[2]) / 2, (zona[1] + zona[3]) / 2];
+      const x = Math.min(Math.max(0, cx - w / 2), vw - w), y = Math.min(Math.max(0, cy - h / 2), vh - h);
+      vClaves.currentTime = c.t + 0.001;
+      await new Promise((ok) => vClaves.addEventListener('seeked', ok, { once: true }));
+      const cv = document.createElement('canvas');
+      cv.width = 240; cv.height = 180;
+      const g = cv.getContext('2d');
+      g.drawImage(vClaves, x, y, w, h, 0, 0, 240, 180);
+      // marca al que cae
+      if (cajas[i]) {
+        const b = cajas[i];
+        const s = 240 / w;
+        g.strokeStyle = '#ffd400'; g.lineWidth = 2;
+        g.strokeRect((b[0] * k - x) * s, (b[1] * k - y) * s, (b[2] - b[0]) * k * s, (b[3] - b[1]) * k * s);
+      }
+      out.push({ ...c, url: cv.toDataURL('image/jpeg', 0.8) });
+    }
+    estado.claves.set(k0, out);
+    return out;
+  }
+
+  async function pintarClaves(e) {
+    let L;
+    try { L = await recortes(e); } catch (err) { return; }
+    const div = $('#claves');
+    if (!div || estado.sel !== e) return;
+    div.innerHTML = L.map((c) => `<button class="clave" data-t="${c.t}"><img src="${c.url}" alt="${esc(c.n)}"><span>${esc(c.n)} · ${reloj(c.t)}</span></button>`).join('');
+    div.querySelectorAll('.clave').forEach((b) => { b.onclick = () => { video.pause(); video.currentTime = +b.dataset.t; }; });
+  }
+
   function pintarPanel() {
     const p = $('#panel');
     const e = estado.sel;
@@ -385,29 +481,40 @@
       const nom = (q) => (q === 'A' || q === 'B' ? `equipo ${q}` : 'sin equipo claro');
       h += `<p class="equipos">Cae: ${chip(e.equipoCae)}${nom(e.equipoCae)}${e.rival ? ` · ${e.tipo === 'companero' ? 'Compañero' : 'Rival'}: ${chip(e.equipoRival)}${nom(e.equipoRival)}` : ''}</p>`;
     }
+    if (!e.manual) h += '<div class="claves" id="claves" aria-label="Fotogramas clave"></div>';
+    const q = R.siguiente(estado.respuestas);
+    const ciega = $('#ciega').checked && !!q; // revisión a ciegas: la sugerencia se ve al final
     if (!e.manual) {
-      const notas = [...sug.notas];
-      if (e.pitido !== undefined) notas.push(`Se oye un pitido en ${reloj(e.pitido)}.`);
-      h += `<div class="ia"><b>Lo que ha visto la app</b><ul>${notas.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></div>`;
+      const notas = notasApp(e, sug);
+      h += ciega
+        ? '<div class="ia ciega"><b>Revisión a ciegas</b><p>Decide primero tú. Al terminar verás lo que midió la app y si coincide contigo.</p></div>'
+        : `<div class="ia"><b>Lo que ha visto la app</b><ul>${notas.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></div>`;
     }
     const hechas = R.respondidas(estado.respuestas);
     if (hechas.length) {
       h += '<ul class="hechas">' + hechas.map((x) => `<li><span>${esc(x.pregunta)}</span> <b>${esc(x.respuesta)}</b> <button data-cambiar="${x.id}">cambiar</button></li>`).join('') + '</ul>';
     }
-    const q = R.siguiente(estado.respuestas);
     if (q) {
       h += `<div class="pregunta">${esc(q.texto)}</div>`;
       if (q.ayuda) h += `<p class="ayuda">${esc(q.ayuda)}</p>`;
       for (const o of q.opciones) {
-        const marcada = sug[q.id] === o.v;
+        const marcada = !ciega && sug[q.id] === o.v;
         h += `<button class="opcion" data-v="${o.v}">${marcada ? '<span class="sugerida">lo que ve la app</span>' : ''}${esc(o.t)}${o.d ? `<small>${esc(o.d)}</small>` : ''}</button>`;
       }
     } else {
       const d = R.decidir(estado.respuestas);
       const tarjeta = d.tarjeta || 'ninguna';
-      const titulo = !d.falta ? 'No es falta' : d.tarjeta === 'roja' ? 'Falta y tarjeta roja' : d.tarjeta === 'amarilla' ? 'Falta y tarjeta amarilla' : 'Falta sin tarjeta';
+      const titulo = d.concluyente === false ? 'Imagen no concluyente' : !d.falta ? 'No es falta' : d.tarjeta === 'roja' ? 'Falta y tarjeta roja' : d.tarjeta === 'amarilla' ? 'Falta y tarjeta amarilla' : 'Falta sin tarjeta';
       h += `<div class="decision"><div class="tarjeta ${tarjeta}" aria-label="Tarjeta: ${tarjeta}"></div><div><div class="titulo">${titulo}</div>` +
         `<div class="reanuda">${esc(d.reanudacion)}</div>${d.tarjeta ? `<div>${d.tarjeta === 'roja' ? 'Expulsión' : 'Amonestación'} para ${esc(d.a)} · ${esc(d.motivo)}</div>` : d.falta ? `<div>${esc(d.motivo)}</div>` : ''}</div></div>`;
+      if (d.alternativa) {
+        const a = d.alternativa;
+        const t2 = !a.falta ? 'No es falta' : a.tarjeta === 'roja' ? 'Falta y tarjeta roja' : a.tarjeta === 'amarilla' ? 'Falta y tarjeta amarilla' : 'Falta sin tarjeta';
+        h += `<p class="zona-gris">Zona gris · si la ves ${esc(R.INTENSIDAD[d.grados[1]].toLowerCase())}:</p>` +
+          `<div class="decision alternativa"><div class="tarjeta ${a.tarjeta || 'ninguna'}"></div><div><div class="titulo">${t2}</div><div class="reanuda">${esc(a.reanudacion)}</div>${a.tarjeta ? `<div>${esc(a.motivo)}</div>` : ''}</div></div>`;
+      }
+      const cmp = comparar(e, sug, estado.respuestas);
+      if (cmp) h += `<p class="comparacion ${cmp.ok ? 'coincide' : 'difiere'}">${esc(cmp.texto)}</p>`;
       h += `<b>Por qué</b><ul class="porque">${d.porque.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`;
       h += d.notas.map((n) => `<p class="nota">⚠ ${esc(n)}</p>`).join('');
       h += `<p class="regla">${esc(d.regla)} · Reglas de Juego de la IFAB</p>`;
@@ -416,6 +523,7 @@
     }
     if (e.manual) h += '<div class="acciones"><button class="btn btn-sec" id="quitar">Quitar esta jugada</button></div>';
     p.innerHTML = h;
+    if (!e.manual) pintarClaves(e);
 
     p.querySelectorAll('.opcion').forEach((b) => {
       b.onclick = () => {
@@ -462,6 +570,7 @@
   }
 
   function lineaInforme(d) {
+    if (d.concluyente === false) return `Imagen no concluyente. ${d.reanudacion}.`;
     if (!d.falta) return `Sin falta. ${d.reanudacion}.`;
     return `${d.motivo}. ${d.reanudacion}.` + (d.tarjeta ? ` Tarjeta ${d.tarjeta} para ${d.a}.` : ' Sin tarjeta.');
   }
@@ -472,7 +581,18 @@
     L.forEach((x, i) => {
       s += `${i + 1}. ${reloj(x.e.t)} — ${lineaInforme(x.d)}\n`;
       for (const r of R.respondidas(x.respuestas)) s += `   · ${r.pregunta} ${r.respuesta}\n`;
-      s += `   Motivo: ${x.d.porque.join(' ')}\n   ${x.d.regla}\n\n`;
+      if (x.d.alternativa) s += `   Zona gris: con la otra lectura sería ${lineaInforme(x.d.alternativa)}\n`;
+      s += `   Motivo: ${x.d.porque.join(' ')}\n   ${x.d.regla}\n`;
+      if (!x.e.manual) {
+        const sug = S.sugerencias(x.e);
+        s += `   Lo que midió la app: ${x.e.texto}.`;
+        const v = x.e.verificacion;
+        if (v) s += v.fiable ? ` Postura fiable (jugador de ${v.altura} px).` : ` Postura no fiable${v.altura ? ` (jugador de ${v.altura} px)` : ''}.`;
+        const cmp = comparar(x.e, sug, x.respuestas);
+        if (cmp) s += ` ${cmp.texto}`;
+        s += '\n';
+      }
+      s += '\n';
     });
     return s + 'Generado con el Asistente arbitral (ayuda a la decisión; no sustituye al reglamento oficial).\n';
   }
@@ -609,7 +729,7 @@
       }
     }
     // esqueletos medidos y punto de contacto
-    if (e && e.verificacion && e.verificacion.poses) {
+    if (e && e.verificacion && e.verificacion.poses && e.verificacion.fiable) { // si no es fiable, no se dibujan esqueletos que confundan
       const v = e.verificacion;
       let mejor = null;
       for (const ps of v.poses) if (!mejor || Math.abs(ps.t - t) < Math.abs(mejor.t - t)) mejor = ps;

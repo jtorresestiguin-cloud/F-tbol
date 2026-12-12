@@ -38,6 +38,16 @@ caso('obstrucción DOGSO', { balon: 'si', contacto: 'obstruccion', zona: 'fuera'
 caso('juego parado agresión', { balon: 'no', accion: 'golpe', intensidad: 'excesiva' }, { tarjeta: 'roja', motivo: 'Conducta violenta' });
 caso('juego parado agarrón temerario', { balon: 'no', accion: 'agarron', intensidad: 'temeraria' }, { tarjeta: 'amarilla' });
 caso('intento de zancadilla', { balon: 'si', contacto: 'intento', accion: 'zancadilla', intensidad: 'temeraria', zona: 'fuera', ataque: 'nada', ventaja: 'no' }, { tarjeta: 'amarilla', reanudacion: 'Tiro libre directo' });
+// imagen no concluyente: se mantiene la decisión del campo
+caso('imagen no concluyente', { balon: 'si', contacto: 'nose' }, { falta: false, reanudacion: 'Se mantiene', concluyente: false });
+// zona gris: dos decisiones posibles
+caso('duda imprudente/temeraria', { ...base, accion: 'entrada', intensidad: 'duda_it', zona: 'fuera', ataque: 'nada', ventaja: 'no' }, { falta: true, tarjeta: null, dudosa: true });
+assert.strictEqual(R.decidir({ ...base, accion: 'entrada', intensidad: 'duda_it', zona: 'fuera', ataque: 'nada', ventaja: 'no' }).alternativa.tarjeta, 'amarilla');
+caso('duda temeraria/excesiva', { ...base, accion: 'entrada', intensidad: 'duda_te', zona: 'fuera', ataque: 'nada', ventaja: 'no' }, { tarjeta: 'amarilla', dudosa: true });
+assert.strictEqual(R.decidir({ ...base, accion: 'entrada', intensidad: 'duda_te', zona: 'fuera', ataque: 'nada', ventaja: 'no' }).alternativa.tarjeta, 'roja');
+caso('duda legal/imprudente', { ...base, accion: 'entrada', intensidad: 'duda_li', zona: 'fuera', ataque: 'nada', ventaja: 'no' }, { falta: false, dudosa: true });
+// la duda no importa si las dos lecturas dan lo mismo (DOGSO fuera del área: roja en ambos casos)
+caso('duda sin efecto', { ...base, accion: 'zancadilla', intensidad: 'duda_it', zona: 'fuera', ataque: 'dogso', ventaja: 'no' }, { tarjeta: 'roja', dudosa: undefined });
 // cambiar una respuesta anterior borra las que dependían de ella
 assert.deepStrictEqual(R.limpiar({ balon: 'si', contacto: 'nada', accion: 'entrada', intensidad: 'legal' }), { balon: 'si', contacto: 'nada' });
 console.log(`OK: ${n} casos`);

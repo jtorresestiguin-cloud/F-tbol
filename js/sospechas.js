@@ -396,10 +396,28 @@
     if (e.tipo === 'cerca' && !(v && v.fiable)) s.notas.unshift('Un rival estaba pegado a él justo cuando empezó a caer.');
     if (e.velocidad >= 0.8) s.notas.push('Llegada rápida: se acercaban a más de ' + e.velocidad.toFixed(1) + ' alturas de jugador por segundo.');
     if (e.balon) s.notas.push('El balón estaba cerca: probablemente era una disputa.');
+    if (v && v.caida && !v.caida.cae) s.notas.push(`La postura no muestra una caída clara (tronco a ${v.caida.angulo}°): puede ser un falso aviso.`);
     return s;
   }
 
-  const api = { analizar, seguir, caidas, sugerencias, iou, equipos, contactoPostura, posturaFiable, mismaPersona, posturaEnCaja, SEGMENTOS };
+  /** ¿Muestra la postura una caída? Compara la primera y la última postura buena del que cae:
+   *  tronco inclinado más de 45° o cadera casi a la altura de los pies. Devuelve null si no hay datos. */
+  function caidaPostura(Ls) {
+    const ok = Ls.filter(Boolean);
+    if (ok.length < 2) return null;
+    const medida = (L) => {
+      const m = (a, b) => [(L[a][0] + L[b][0]) / 2, (L[a][1] + L[b][1]) / 2];
+      const hom = m(11, 12), cad = m(23, 24), pie = m(27, 28);
+      const ang = Math.atan2(Math.abs(hom[0] - cad[0]), Math.max(1e-6, cad[1] - hom[1])) * 180 / Math.PI;
+      const tronco = Math.hypot(hom[0] - cad[0], hom[1] - cad[1]);
+      return { ang: cad[1] < hom[1] ? 180 - ang : ang, alturaCadera: (pie[1] - cad[1]) / Math.max(1, tronco) };
+    };
+    const a = medida(ok[0]), b = medida(ok[ok.length - 1]);
+    const cae = b.ang > 45 || b.alturaCadera < 0.5 || (a.alturaCadera - b.alturaCadera > 0.8);
+    return { cae, angulo: Math.round(b.ang), cadera: +b.alturaCadera.toFixed(2) };
+  }
+
+  const api = { caidaPostura, analizar, seguir, caidas, sugerencias, iou, equipos, contactoPostura, posturaFiable, mismaPersona, posturaEnCaja, SEGMENTOS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.Sospechas = api;
 })(typeof window !== 'undefined' ? window : globalThis);

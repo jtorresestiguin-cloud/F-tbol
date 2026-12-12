@@ -137,3 +137,18 @@ main { max-width: 1400px; margin: 0 auto; padding: 0 16px 40px; }
 }
 .equipos { font-size: .88rem; color: var(--suave); margin: -4px 0 10px; }
 .chip-eq { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin: 0 4px -1px 2px; border: 1px solid rgba(255,255,255,.4); }
+
+/* fotogramas clave */
+.claves { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 0 0 12px; min-height: 20px; }
+.clave { background: var(--panel2); border: 1px solid #2a3a4c; border-radius: 6px; padding: 0; overflow: hidden; cursor: pointer; color: var(--suave); font-size: .72rem; text-align: center; }
+.clave img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
+.clave span { display: block; padding: 3px 2px; }
+.clave:hover { border-color: var(--acento); }
+/* revisión a ciegas, zona gris y comparación */
+.ia.ciega { border-left-color: #8a9aab; background: rgba(138,154,171,.08); }
+.ia.ciega p { margin: 4px 0 0; }
+.zona-gris { margin: 4px 0; color: #ffa53a; font-weight: 700; font-size: .9rem; }
+.decision.alternativa { opacity: .85; border: 1px dashed #ffa53a; }
+.comparacion { padding: 6px 10px; border-radius: 6px; font-size: .9rem; }
+.comparacion.coincide { background: rgba(61,220,132,.1); color: #3ddc84; }
+.comparacion.difiere { background: rgba(255,165,58,.12); color: #ffa53a; }

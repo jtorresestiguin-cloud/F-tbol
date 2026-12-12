@@ -4,9 +4,9 @@ Sube el vídeo de un partido. La app:
 
 1. **Localiza las jugadas sospechosas.** Detecta a los jugadores con un modelo de visión, los separa por **equipos** según el color de la camiseta, sigue su movimiento y marca cuándo uno **cae al suelo**. También busca el **pitido** del árbitro en el sonido.
 2. **Comprueba si hubo contacto.** Dibuja el **esqueleto** de quien cae y de los rivales cercanos (33 puntos del cuerpo) y mide si el pie, la pierna, la mano o el cuerpo de un rival llega a tocarle mientras cae. Así distingue un **choque** de un **resbalón o una simulación**, y no cuenta los choques entre compañeros.
-3. **Te deja revisarlas como en el VAR.** Repetición en bucle, a cámara lenta (½×, ¼×), imagen a imagen y con **zoom** automático sobre los jugadores implicados.
-4. **Te guía con el reglamento.** Respondes unas preguntas (¿hubo contacto?, ¿qué acción fue?, ¿imprudente, temeraria o con fuerza excesiva?, ¿dentro del área?, ¿evitó una ocasión manifiesta de gol?, ¿hubo ventaja?) y la app aplica la **Regla 12** de la IFAB. Te da la decisión técnica (sin falta, tiro libre directo o indirecto, penalti) y la disciplinaria (sin tarjeta, amarilla o roja), y explica el porqué.
-5. **Genera un informe** con todas las decisiones, para descargar o copiar.
+3. **Te deja revisarlas como en el VAR.** Repetición en bucle, a cámara lenta (½×, ¼×), imagen a imagen y con **zoom** automático sobre los jugadores implicados. Cada jugada trae tres **fotogramas clave** (antes, choque y en el suelo). Con la **revisión a ciegas** decides antes de ver lo que midió la app, y al final te dice si coincidís.
+4. **Te guía con el reglamento.** Respondes unas preguntas (¿hubo contacto?, ¿qué acción fue?, ¿imprudente, temeraria o con fuerza excesiva?, ¿dentro del área?, ¿evitó una ocasión manifiesta de gol?, ¿hubo ventaja?) y la app aplica la **Regla 12** de la IFAB. Te da la decisión técnica (sin falta, tiro libre directo o indirecto, penalti) y la disciplinaria (sin tarjeta, amarilla o roja), y explica el porqué. Si dudas entre dos grados (**zona gris**) te enseña las dos decisiones, y si la imagen **no es concluyente** se mantiene la decisión del campo, como en el VAR.
+5. **Genera un informe** con todas las decisiones, lo que midió la app y si coincide contigo, para descargar o copiar.
 
 El vídeo **no sale del dispositivo**: todo se calcula en el navegador.
 
@@ -30,6 +30,7 @@ Funciona mejor con planos abiertos y cámara estable. Los vídeos de móvil en M
 | `js/silbato.js` | Busca pitidos: tonos casi puros y fuertes entre 2 y 5 kHz. |
 | `js/deteccion.js` | Ejecuta el detector YOLOX-Tiny en el navegador con ONNX Runtime Web. |
 | `ejemplos/` | Vídeos de ejemplo con el análisis ya hecho. |
+| `INVESTIGACION.md` | Aplicaciones parecidas, qué hacen y qué ideas hemos adoptado. |
 | `pruebas/` | Pruebas del asistente: `node pruebas/reglamento.test.js`. |
 | `herramientas/` | Scripts para preparar los ejemplos. |
 
@@ -40,6 +41,8 @@ Funciona mejor con planos abiertos y cámara estable. Los vídeos de móvil en M
 3. **Postura:** desde 0,6 s antes de la caída hasta que está en el suelo, a 10 imágenes por segundo, se calcula el esqueleto del que cae y de los rivales cercanos. Hay contacto si un punto del pie, la pierna, la mano, el codo o el cuerpo del rival queda a menos del 6 % de la altura del jugador (unos 10 cm) de algún segmento de su cuerpo. Si el jugador mide menos de unos 90 píxeles en el vídeo, la postura no es fiable y la app lo dice.
 
 ## Qué dice la investigación
+
+Comparativa completa con otras aplicaciones (VAR, Football Video Support de la FIFA, Ref-Vision, VARS, Foulpraisal, RefereeVision…) y qué hemos adoptado de cada una: **[INVESTIGACION.md](INVESTIGACION.md)**.
 
 Decidir automáticamente si una acción es falta y qué tarjeta merece es un problema abierto:
 

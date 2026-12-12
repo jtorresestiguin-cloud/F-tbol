@@ -12,6 +12,18 @@
     excesiva: 'Con uso de fuerza excesiva',
   };
 
+  // Respuestas de "zona gris": el árbitro duda entre dos grados. Se decide con los dos y se muestran ambos.
+  const DUDAS = {
+    duda_li: ['legal', 'imprudente'],
+    duda_it: ['imprudente', 'temeraria'],
+    duda_te: ['temeraria', 'excesiva'],
+  };
+  const OPC_DUDA = {
+    duda_li: { v: 'duda_li', t: 'Dudo entre legal e imprudente', d: 'Zona gris: la app te enseña las dos decisiones.' },
+    duda_it: { v: 'duda_it', t: 'Dudo entre imprudente y temeraria', d: 'Zona gris: la app te enseña las dos decisiones.' },
+    duda_te: { v: 'duda_te', t: 'Dudo entre temeraria y fuerza excesiva', d: 'Zona gris: la app te enseña las dos decisiones.' },
+  };
+
   // Acciones en las que el infractor no disputa el balón (para penalti + ocasión de gol).
   const SIN_DISPUTA = new Set(['agarron', 'empujon', 'golpe']);
 
@@ -35,6 +47,7 @@
         { v: 'obstruccion', t: 'Se cruzó en su camino sin tocarlo', d: 'Le cierra el paso sin intención de jugar el balón.' },
         { v: 'peligroso', t: 'Juego peligroso sin contacto', d: 'Pie alto cerca de la cabeza, chilena con un rival cerca…' },
         { v: 'nada', t: 'No hubo contacto y el jugador cayó', d: 'Se cayó solo o se dejó caer.' },
+        { v: 'nose', t: 'La imagen no deja verlo', d: 'Jugadores tapados, lejos o la cámara no enfoca el momento del contacto.' },
       ],
       cuando: (r) => r.balon === 'si',
     },
@@ -125,6 +138,12 @@
   ];
 
   function opcionesIntensidad(r) {
+    const base = opcionesIntensidadBase(r);
+    const vs = base.map((o) => o.v);
+    return base.concat(Object.keys(DUDAS).filter((k) => DUDAS[k].every((x) => vs.includes(x))).map((k) => OPC_DUDA[k]));
+  }
+
+  function opcionesIntensidadBase(r) {
     if (r.accion === 'brazo') {
       return [
         { v: 'legal', t: 'Uso normal del brazo', d: 'Para equilibrarse o protegerse, sin golpear.' },
@@ -210,8 +229,31 @@
   const AMARILLA = 'amarilla';
   const ROJA = 'roja';
 
-  /** Decisión final a partir de las respuestas. */
+  /** Decisión final a partir de las respuestas. Con una respuesta dudosa devuelve la más leve con la otra en d.alternativa. */
   function decidir(r) {
+    const par = DUDAS[r.intensidad];
+    if (!par) return decidirUna(r);
+    const d1 = decidirUna({ ...r, intensidad: par[0] });
+    const d2 = decidirUna({ ...r, intensidad: par[1] });
+    const igual = d1.falta === d2.falta && d1.tarjeta === d2.tarjeta && d1.reanudacion === d2.reanudacion;
+    if (igual) {
+      d1.notas.push(`Aunque dudes entre ${INTENSIDAD[par[0]].toLowerCase()} y ${INTENSIDAD[par[1]].toLowerCase()}, la decisión es la misma.`);
+      return d1;
+    }
+    d1.dudosa = true;
+    d1.alternativa = d2;
+    d1.grados = par;
+    d1.notas.push(`Zona gris: si la ves ${INTENSIDAD[par[0]].toLowerCase()}, ${resumenCorto(d1)}; si la ves ${INTENSIDAD[par[1]].toLowerCase()}, ${resumenCorto(d2)}. Decide el árbitro en el campo; la revisión solo debería cambiarlo ante un error claro.`);
+    return d1;
+  }
+
+  function resumenCorto(d) {
+    if (!d.falta) return 'no es falta';
+    const t = d.tarjeta === 'roja' ? 'roja' : d.tarjeta === 'amarilla' ? 'amarilla' : 'sin tarjeta';
+    return `${d.reanudacion.split(' donde')[0].toLowerCase()} y ${t}`;
+  }
+
+  function decidirUna(r) {
     const d = {
       falta: false,
       reanudacion: '',
@@ -246,6 +288,17 @@
       } else {
         d.motivo = 'Sin infracción';
       }
+      return d;
+    }
+
+    // --- Imagen no concluyente ---
+    if (r.contacto === 'nose') {
+      d.concluyente = false;
+      d.reanudacion = 'Se mantiene la decisión tomada en el campo';
+      d.motivo = 'Imagen no concluyente';
+      d.porque.push('Si las imágenes no muestran con claridad lo que pasó, no se puede corregir al árbitro: la decisión del campo se mantiene (es el criterio del VAR y del Football Video Support de la FIFA).');
+      d.notas.push('Busca otro ángulo o una repetición. Para la próxima, grabar más cerca y en 1080p ayuda mucho.');
+      d.regla = 'Protocolo de revisión por vídeo (IFAB)';
       return d;
     }
 
@@ -375,7 +428,7 @@
     return d;
   }
 
-  const api = { PREGUNTAS, INTENSIDAD, siguiente, limpiar, respondidas, decidir, esInfraccion };
+  const api = { PREGUNTAS, INTENSIDAD, DUDAS, siguiente, limpiar, respondidas, decidir, esInfraccion };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.Reglamento = api;
 })(typeof window !== 'undefined' ? window : globalThis);
