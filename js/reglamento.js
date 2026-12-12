@@ -216,7 +216,7 @@
       falta: false,
       reanudacion: '',
       tarjeta: null, // null | 'amarilla' | 'roja'
-      a: 'infractor', // a quién se muestra la tarjeta
+      a: 'el infractor', // a quién se muestra la tarjeta
       motivo: '',
       porque: [],
       notas: [],

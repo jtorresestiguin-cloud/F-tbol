@@ -277,7 +277,7 @@
       const tarjeta = d.tarjeta || 'ninguna';
       const titulo = !d.falta ? 'No es falta' : d.tarjeta === 'roja' ? 'Falta y tarjeta roja' : d.tarjeta === 'amarilla' ? 'Falta y tarjeta amarilla' : 'Falta sin tarjeta';
       h += `<div class="decision"><div class="tarjeta ${tarjeta}" aria-label="Tarjeta: ${tarjeta}"></div><div><div class="titulo">${titulo}</div>` +
-        `<div class="reanuda">${esc(d.reanudacion)}</div>${d.tarjeta ? `<div>${d.tarjeta === 'roja' ? 'Expulsión' : 'Amonestación'} a ${esc(d.a)} · ${esc(d.motivo)}</div>` : d.falta ? `<div>${esc(d.motivo)}</div>` : ''}</div></div>`;
+        `<div class="reanuda">${esc(d.reanudacion)}</div>${d.tarjeta ? `<div>${d.tarjeta === 'roja' ? 'Expulsión' : 'Amonestación'} para ${esc(d.a)} · ${esc(d.motivo)}</div>` : d.falta ? `<div>${esc(d.motivo)}</div>` : ''}</div></div>`;
       h += `<b>Por qué</b><ul class="porque">${d.porque.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`;
       h += d.notas.map((n) => `<p class="nota">⚠ ${esc(n)}</p>`).join('');
       h += `<p class="regla">${esc(d.regla)} · Reglas de Juego de la IFAB</p>`;
@@ -333,7 +333,7 @@
 
   function lineaInforme(d) {
     if (!d.falta) return `Sin falta. ${d.reanudacion}.`;
-    return `${d.motivo}. ${d.reanudacion}.` + (d.tarjeta ? ` Tarjeta ${d.tarjeta} a ${d.a}.` : ' Sin tarjeta.');
+    return `${d.motivo}. ${d.reanudacion}.` + (d.tarjeta ? ` Tarjeta ${d.tarjeta} para ${d.a}.` : ' Sin tarjeta.');
   }
 
   function textoInforme() {
@@ -386,7 +386,7 @@
     const k = vw / estado.info.w;
     const z = e.zona.map((v) => v * k);
     const cx = (z[0] + z[2]) / 2, cy = (z[1] + z[3]) / 2;
-    let w = Math.max((z[2] - z[0]) * 2.4, (z[3] - z[1]) * 2.2 * vw / vh, vw / 4);
+    let w = Math.max((z[2] - z[0]) * 2.4, (z[3] - z[1]) * 2.4 * vw / vh, vw / Math.max(1.6, Math.min(3, vh / 240)));
     w = Math.min(vw, w);
     const h = w * vh / vw;
     const x = Math.min(Math.max(0, cx - w / 2), vw - w), y = Math.min(Math.max(0, cy - h / 2), vh - h);

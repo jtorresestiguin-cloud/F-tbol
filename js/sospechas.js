@@ -31,15 +31,25 @@
     let sig = 1;
     let vivas = []; // {id, caja, ultimo, v:[dx,dy]}
     frames.forEach((f, k) => {
-      const cajas = f.p.filter((c) => c[4] >= (opts.umbral || 0.35) && alto(c) > (opts.altoMin || 18));
+      const cajas = f.p.filter((c) => c[4] >= (opts.umbral || 0.3) && alto(c) > (opts.altoMin || 18));
+      // movimiento de la cámara: desplazamiento mediano de las cajas que solapan claramente con la imagen anterior
+      const dxs = [], dys = [];
+      for (const c of cajas) {
+        let mejor = null, mi = 0.3;
+        for (const p of vivas) if (p.ultimo === k - 1) { const s = iou(c, p.caja); if (s > mi) { mi = s; mejor = p; } }
+        if (mejor) { dxs.push((c[0] + c[2] - mejor.caja[0] - mejor.caja[2]) / 2 - mejor.v[0]); dys.push(c[3] - mejor.caja[3] - mejor.v[1]); }
+      }
+      const med = (L) => (L.length >= 2 ? L.sort((a, b) => a - b)[L.length >> 1] : 0);
+      const gx = med(dxs), gy = med(dys);
       const pares = [];
       cajas.forEach((c, i) => vivas.forEach((p, j) => {
         const hueco = k - p.ultimo;
-        const pred = [p.caja[0] + p.v[0] * hueco, p.caja[1] + p.v[1] * hueco, p.caja[2] + p.v[0] * hueco, p.caja[3] + p.v[1] * hueco];
+        const mx = p.v[0] * hueco + gx, my = p.v[1] * hueco + gy;
+        const pred = [p.caja[0] + mx, p.caja[1] + my, p.caja[2] + mx, p.caja[3] + my];
         const s = iou(c, pred);
         const d = Math.hypot(pie(c)[0] - pie(pred)[0], (c[1] + c[3]) / 2 - (pred[1] + pred[3]) / 2);
         const h = Math.max(alto(p.caja), alto(c));
-        if (s > 0.15 || d < 0.45 * h) pares.push([s - d / (h * 4), i, j]);
+        if (s > 0.1 || d < 0.6 * h) pares.push([s - d / (h * 4), i, j]);
       }));
       pares.sort((a, b) => b[0] - a[0]);
       const usadaC = new Set(), usadaP = new Set();
@@ -98,11 +108,11 @@
         let ref = 0, kRef = -1;
         for (let m = n - 1; m >= 0 && P[m].k >= k - 1.5 * hz; m--) {
           const c = P[m].caja;
-          if (alto(c) > ref && alto(c) > 1.6 * ancho(c)) { ref = alto(c); kRef = P[m].k; }
+          if (alto(c) > ref && alto(c) > 1.3 * ancho(c)) { ref = alto(c); kRef = P[m].k; }
         }
         if (!ref) continue;
         const h = alto(caja), w = ancho(caja);
-        const bajo = h < 0.6 * ref && h < 1.25 * w;
+        const bajo = h < 0.65 * ref && h < 1.25 * w;
         if (!bajo) continue;
         // debe seguir abajo al menos 0,4 s (un tropiezo no es una caída)
         let sigue = 0, total = 0;
@@ -114,7 +124,7 @@
         if (total < 2 || sigue < 0.6 * total) continue;
         // la caja no debe hacerse pequeña por alejarse: el pie apenas se mueve hacia arriba en la imagen
         const cRef = P.find((x) => x.k === kRef).caja;
-        if (cRef[3] - caja[3] > 0.6 * ref) continue;
+        if (cRef[3] - caja[3] > 0.3 * ref) continue; // quien cae se queda donde estaba: el pie no sube en la imagen
         if (cRef[1] < 0.01 * H) continue;
         // un jugador en juego se mueve: el público o el banquillo que se sienta no
         let recorrido = 0, ant = null, n0 = 0;
@@ -124,7 +134,7 @@
           ant = c; n0++;
         }
         if (n0 < 0.5 * hz || recorrido < 0.5 * ref) continue;
-        const caida = Math.min(1, (1 - h / ref) / 0.6) * Math.min(1, w / h / 1.3);
+        const caida = Math.min(1, (1 - h / ref) / 0.55) * Math.min(1, w / h / 1.3);
         out.push({ id, k, kInicio: kRef, caida, ref });
         ultima = k;
       }
