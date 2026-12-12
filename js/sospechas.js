@@ -142,15 +142,12 @@
     return out;
   }
 
-  /** Contacto entre dos pistas en un fotograma: cajas que se tocan y pies a la misma profundidad. */
-  function enContacto(a, b) {
+  /** Rivales pegados: las cajas se solapan de verdad en horizontal y los pies están a la misma profundidad. */
+  function pegados(a, b) {
     const h = Math.max(alto(a), alto(b));
     const sx = Math.min(a[2], b[2]) - Math.max(a[0], b[0]);
-    if (sx < -0.05 * h) return false;
-    const sy = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
-    if (sy <= 0) return false;
-    // misma profundidad: pies a una altura parecida (o uno ya en el suelo)
-    return Math.abs(a[3] - b[3]) < 0.28 * h;
+    if (sx < 0.1 * Math.min(ancho(a), ancho(b))) return false;
+    return Math.abs(a[3] - b[3]) < 0.15 * h;
   }
 
   function cajaEn(P, k) {
@@ -158,44 +155,85 @@
     return null;
   }
 
-  /** Busca el rival en contacto con `id` cerca del fotograma k (antes de la caída). */
-  function contactoAntes(pistas, id, k0, k1) {
+  // ---------- equipos por el color de la camiseta ----------
+  // Cada caja trae el color medio del pecho (f.c[i] = [r,g,b]). Se agrupan las pistas en 4 grupos de color;
+  // los dos más numerosos son los equipos y el resto (árbitro, porteros, público) queda como «otro».
+  function aLab(c) {
+    const f = (v) => { v /= 255; return v > 0.04045 ? ((v + 0.055) / 1.055) ** 2.4 : v / 12.92; };
+    const [r, g, b] = c.map(f);
+    const x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.9505, y = 0.2126 * r + 0.7152 * g + 0.0722 * b, z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.089;
+    const g3 = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+    return [116 * g3(y) - 16, 500 * (g3(x) - g3(y)), 200 * (g3(y) - g3(z))];
+  }
+
+  function equipos(frames, pistas) {
+    const col = [];
+    for (const [id, P] of pistas) {
+      const cs = P.map(({ k, caja }) => { const f = frames[k]; const i = f.p.indexOf(caja); return f.c && f.c[i]; }).filter(Boolean);
+      if (cs.length < 2) continue;
+      const med = [0, 1, 2].map((j) => cs.map((c) => c[j]).sort((x, y) => x - y)[cs.length >> 1]);
+      col.push({ id, lab: aLab(med), n: cs.length, rgb: med });
+    }
+    const res = new Map();
+    if (col.length < 4) return { de: res, colores: [] };
+    const d2 = (a, b) => (a[0] - b[0]) ** 2 * 0.5 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+    // k-medias con 4 grupos, semillas lejanas entre sí (determinista)
+    const orden = [...col].sort((a, b) => b.n - a.n);
+    const cen = [orden[0].lab];
+    while (cen.length < 4) {
+      let mejor = null, md = -1;
+      for (const c of col) { const d = Math.min(...cen.map((x) => d2(x, c.lab))); if (d > md) { md = d; mejor = c; } }
+      cen.push(mejor.lab);
+    }
+    let grupo = new Array(col.length).fill(0);
+    for (let it = 0; it < 20; it++) {
+      grupo = col.map((c) => { let g = 0; cen.forEach((x, j) => { if (d2(x, c.lab) < d2(cen[g], c.lab)) g = j; }); return g; });
+      for (let j = 0; j < 4; j++) {
+        const m = col.filter((_, i) => grupo[i] === j);
+        const w = m.reduce((s, c) => s + c.n, 0);
+        if (w) cen[j] = [0, 1, 2].map((q) => m.reduce((s, c) => s + c.lab[q] * c.n, 0) / w);
+      }
+    }
+    const peso = [0, 1, 2, 3].map((j) => col.reduce((s, c, i) => s + (grupo[i] === j ? c.n : 0), 0));
+    const [g1, g2] = [0, 1, 2, 3].sort((a, b) => peso[b] - peso[a]);
+    const colores = [g1, g2].map((g) => {
+      const m = col.filter((_, i) => grupo[i] === g);
+      return [0, 1, 2].map((q) => Math.round(m.reduce((s, c) => s + c.rgb[q] * c.n, 0) / m.reduce((s, c) => s + c.n, 0)));
+    });
+    col.forEach((c, i) => res.set(c.id, grupo[i] === g1 ? 'A' : grupo[i] === g2 ? 'B' : 'otro'));
+    return { de: res, colores };
+  }
+
+  /**
+   * ¿Quién estaba pegado al que cae justo cuando empieza a caer? Devuelve el rival (otro equipo)
+   * y, aparte, si solo había compañeros.
+   */
+  function quienCerca(pistas, eq, id, k0, k1) {
     const P = pistas.get(id);
-    let mejor = null;
+    const mio = eq.get(id);
+    let rival = null, companero = null;
     for (const [otro, Q] of pistas) {
       if (otro === id) continue;
       if (Q[Q.length - 1].k < k0 || Q[0].k > k1) continue;
       let n = 0, primero = -1, vel = 0;
       for (let k = k0; k <= k1; k++) {
         const a = cajaEn(P, k), b = cajaEn(Q, k);
-        if (!a || !b) continue;
-        if (enContacto(a, b)) {
-          n++;
-          if (primero < 0) {
-            primero = k;
-            // velocidad de acercamiento en el segundo anterior (en alturas de jugador por segundo)
-            const a0 = cajaEn(P, k - 3) || a, b0 = cajaEn(Q, k - 3) || b;
-            const d0 = Math.abs(pie(a0)[0] - pie(b0)[0]), d1 = Math.abs(pie(a)[0] - pie(b)[0]);
-            vel = Math.max(0, (d0 - d1) / alto(a)) / 3;
-          }
+        if (!a || !b || !pegados(a, b)) continue;
+        n++;
+        if (primero < 0) {
+          primero = k;
+          const a0 = cajaEn(P, k - 3) || a, b0 = cajaEn(Q, k - 3) || b;
+          vel = Math.max(0, (Math.abs(pie(a0)[0] - pie(b0)[0]) - Math.abs(pie(a)[0] - pie(b)[0])) / alto(a)) / 3;
         }
       }
-      if (n && (!mejor || n > mejor.n)) mejor = { id: otro, n, k: primero, vel };
+      if (!n) continue;
+      const suyo = eq.get(otro);
+      const mismo = mio && suyo && mio !== 'otro' && mio === suyo;
+      const x = { id: otro, n, k: primero, vel };
+      if (mismo) { if (!companero || n > companero.n) companero = x; }
+      else if (!rival || n > rival.n) rival = x;
     }
-    return mejor;
-  }
-
-  /** Jugador más cercano a una caja en el fotograma k (para dar contexto a una caída sin contacto claro). */
-  function masCercano(frames, k, caja, id) {
-    const f = frames[k];
-    if (!f) return null;
-    let mejor = null;
-    f.p.forEach((c, i) => {
-      if (!f.ids[i] || f.ids[i] === id) return;
-      const d = Math.hypot(pie(c)[0] - pie(caja)[0], pie(c)[1] - pie(caja)[1]) / alto(caja);
-      if (!mejor || d < mejor.d) mejor = { id: f.ids[i], d };
-    });
-    return mejor && mejor.d < 1.5 ? mejor : null;
+    return { rival, companero };
   }
 
   function balonCerca(frames, k0, k1, caja) {
@@ -209,50 +247,48 @@
     return false;
   }
 
+  const TEXTO = {
+    cerca: 'Cae justo cuando un rival está pegado a él',
+    companero: 'Cae al chocar con un compañero',
+    sola: 'Cae sin ningún rival pegado: posible resbalón',
+  };
+
   /**
-   * frames: [{t, p:[[x1,y1,x2,y2,score]...], b:[[...]]}] a ritmo constante.
+   * frames: [{t, p:[[x1,y1,x2,y2,score]...], b:[[...]], c:[[r,g,b]...]}] a ritmo constante.
    * info: {w, h, hz}
-   * Devuelve {eventos, frames (con ids de pista)}.
+   * Devuelve {eventos, frames (con ids de pista), equipos}.
    */
   function analizar(frames, info) {
     const hz = info.hz;
     const pistas = seguir(frames);
+    const eqs = equipos(frames, pistas);
     const C = caidas(pistas, frames, info);
     let ev = [];
     for (const c of C) {
       const P = pistas.get(c.id);
-      const k0 = Math.max(0, c.kInicio - Math.round(0.6 * hz));
-      const con = contactoAntes(pistas, c.id, k0, c.k + 1);
+      // el contacto que importa es el del momento en que empieza a caer (±0,4 s)
+      const k0 = Math.max(0, c.kInicio - Math.round(0.4 * hz));
+      const k1 = Math.min(c.k, c.kInicio + Math.round(0.4 * hz));
+      const { rival, companero } = quienCerca(pistas, eqs.de, c.id, k0, k1);
       const caja = cajaEn(P, c.k);
-      const kClave = con ? con.k : c.kInicio;
+      const tipo = rival ? 'cerca' : companero ? 'companero' : 'sola';
+      const quien = rival || companero;
+      const kClave = quien ? quien.k : c.kInicio;
       const cajaClave = cajaEn(P, kClave) || caja;
-      let puntos, tipo, texto;
-      const cerca = con ? null : masCercano(frames, c.kInicio, cajaEn(P, c.kInicio) || caja, c.id);
-      if (con) {
-        tipo = 'contacto_caida';
-        puntos = 60 + 25 * c.caida + Math.min(15, con.vel * 25);
-        texto = 'Contacto entre dos jugadores y uno cae al suelo';
-      } else if (cerca) {
-        tipo = 'caida_cerca';
-        puntos = 35 + 25 * c.caida;
-        texto = 'Un jugador cae con un rival cerca (contacto no visible)';
-      } else {
-        tipo = 'caida';
-        puntos = 20 + 20 * c.caida;
-        texto = 'Un jugador cae sin nadie cerca';
-      }
-      const otro = con ? con.id : cerca ? cerca.id : null;
+      const puntos = tipo === 'cerca' ? 55 + 25 * c.caida + Math.min(15, rival.vel * 25) : tipo === 'companero' ? 20 + 10 * c.caida : 25 + 15 * c.caida;
       ev.push({
-        tipo, texto,
+        tipo, texto: TEXTO[tipo],
         puntos: Math.round(Math.min(99, puntos)),
         t: frames[kClave].t,
+        tInicio: frames[c.kInicio].t,
         tCaida: frames[c.k].t,
         cae: c.id,
-        rival: otro,
-        contacto: !!con,
-        velocidad: con ? +con.vel.toFixed(2) : 0,
+        rival: quien ? quien.id : null,
+        equipoCae: eqs.de.get(c.id) || null,
+        equipoRival: quien ? eqs.de.get(quien.id) || null : null,
+        velocidad: rival ? +rival.vel.toFixed(2) : 0,
         balon: balonCerca(frames, kClave - hz, c.k, cajaClave),
-        zona: unir([cajaClave, caja, otro ? cajaEn(pistas.get(otro), kClave) : null]),
+        zona: unir([cajaClave, caja, quien ? cajaEn(pistas.get(quien.id), kClave) : null]),
       });
     }
     // una sola jugada por cada 2,5 s: la de más puntos
@@ -261,7 +297,7 @@
     for (const e of ev) if (!elegidos.some((x) => Math.abs(x.t - e.t) < 2.5)) elegidos.push(e);
     elegidos.sort((a, b) => a.t - b.t);
     elegidos.forEach((e, i) => { e.n = i + 1; });
-    return { eventos: elegidos, frames };
+    return { eventos: elegidos, frames, equipos: eqs };
   }
 
   function unir(cajas) {
@@ -269,20 +305,73 @@
     return [Math.min(...L.map((c) => c[0])), Math.min(...L.map((c) => c[1])), Math.max(...L.map((c) => c[2])), Math.max(...L.map((c) => c[3]))].map((v) => Math.round(v));
   }
 
+  // ---------- contacto con la postura (33 puntos de MediaPipe) ----------
+  // Partes del rival que suelen cometer la falta y partes del que cae que pueden recibirla.
+  const PARTES = { pie: [27, 28, 29, 30, 31, 32], pierna: [25, 26], mano: [15, 16, 17, 18, 19, 20], codo: [13, 14], cuerpo: [11, 12, 23, 24] };
+  const SEGMENTOS = [[11, 12], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28], [27, 31], [28, 32], [11, 13], [13, 15], [12, 14], [14, 16], [0, 11], [0, 12]];
+
+  function distPuntoSegmento(p, a, b) {
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const l = dx * dx + dy * dy;
+    const t = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l)) : 0;
+    return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+  }
+
+  /** ¿Es creíble esta postura para esta caja? (puntos visibles y dentro de la caja ampliada) */
+  function posturaFiable(L, caja) {
+    if (!L) return false;
+    const vis = L.filter((p) => p[2] > 0.5).length;
+    if (vis < 20) return false;
+    const h = alto(caja), w = ancho(caja), m = 0.35 * Math.max(h, w);
+    const dentro = L.filter((p) => p[2] > 0.5 && p[0] > caja[0] - m && p[0] < caja[2] + m && p[1] > caja[1] - m && p[1] < caja[3] + m).length;
+    return dentro >= 0.85 * vis;
+  }
+
+  /**
+   * Distancia mínima entre una parte del rival y el cuerpo del que cae, en alturas de jugador.
+   * Devuelve {d, parte, punto} o null.
+   */
+  function contactoPostura(Lcae, Lriv, altura) {
+    let mejor = null;
+    for (const [parte, idx] of Object.entries(PARTES)) {
+      for (const i of idx) {
+        const p = Lriv[i];
+        if (p[2] < 0.5) continue;
+        for (const [a, b] of SEGMENTOS) {
+          if (Lcae[a][2] < 0.5 || Lcae[b][2] < 0.5) continue;
+          const d = distPuntoSegmento(p, Lcae[a], Lcae[b]) / altura;
+          if (!mejor || d < mejor.d) mejor = { d, parte, punto: [p[0], p[1]] };
+        }
+      }
+    }
+    return mejor;
+  }
+
   /** Sugerencias para el asistente a partir de lo que vio la detección. */
   function sugerencias(e) {
-    const s = {};
+    const s = { notas: [] };
     if (!e) return s;
-    s.contacto = e.contacto ? 'si' : null;
-    s.notas = [];
-    if (e.contacto) s.notas.push('La detección ve las dos siluetas juntas justo antes de la caída.');
-    else s.notas.push('La detección no ve contacto claro: puede estar tapado o no haberlo.');
+    const v = e.verificacion;
+    if (v && v.fiable) {
+      if (v.contacto) {
+        s.contacto = 'si';
+        s.notas.push(`La postura muestra contacto: ${v.parte === 'pie' ? 'el pie' : v.parte === 'pierna' ? 'la pierna' : v.parte === 'mano' ? 'la mano' : v.parte === 'codo' ? 'el brazo' : 'el cuerpo'} del rival toca al que cae (${v.tTexto}).`);
+      } else {
+        s.contacto = 'nada';
+        s.notas.push(`Según la postura, ninguna parte del rival llega a tocarle (la más cercana queda a ${Math.round(v.d * 170)} cm aprox.). Puede ser un resbalón o una simulación.`);
+      }
+    } else if (v && !v.fiable) {
+      s.notas.push('Los jugadores se ven demasiado pequeños o tapados para medir la postura: decide tú si hubo contacto.');
+    }
+    if (e.tipo === 'sola') { s.contacto = s.contacto || 'nada'; s.notas.unshift('Ningún rival estaba pegado al jugador cuando empezó a caer.'); }
+    if (e.tipo === 'companero') s.notas.unshift('Solo había un compañero de su equipo pegado: un choque entre compañeros no es falta.');
+    if (e.tipo === 'cerca' && !(v && v.fiable)) s.notas.unshift('Un rival estaba pegado a él justo cuando empezó a caer.');
     if (e.velocidad >= 0.8) s.notas.push('Llegada rápida: se acercaban a más de ' + e.velocidad.toFixed(1) + ' alturas de jugador por segundo.');
     if (e.balon) s.notas.push('El balón estaba cerca: probablemente era una disputa.');
     return s;
   }
 
-  const api = { analizar, seguir, caidas, sugerencias, iou };
+  const api = { analizar, seguir, caidas, sugerencias, iou, equipos, contactoPostura, posturaFiable, SEGMENTOS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.Sospechas = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -21,6 +21,8 @@
     decisiones: new Map(),
     analizando: null,
     analizadoHasta: 0,
+    verif: new Map(),
+    equipos: null,
   };
 
   // ---------- utilidades ----------
@@ -31,7 +33,7 @@
   };
   const clave = (e) => `${e.tipo}@${e.t.toFixed(2)}`;
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const COLOR = { contacto_caida: '#ff4d4d', caida_cerca: '#ffa53a', caida: '#8a9aab', manual: '#8a9aab' };
+  const COLOR = { contacto: '#ff4d4d', cerca: '#ffa53a', sin_contacto: '#8a9aab', sola: '#8a9aab', companero: '#5a6878', manual: '#8a9aab' };
 
   function todos() {
     return [...estado.eventos, ...estado.manuales].sort((a, b) => a.t - b.t);
@@ -53,7 +55,7 @@
     if (estado.analizando) estado.analizando.parar = true;
     Object.assign(estado, {
       nombre, archivo: null, frames: [], info: null, eventos: [], manuales: [], pitidos: [],
-      sel: null, respuestas: {}, decisiones: new Map(), analizando: null, analizadoHasta: 0,
+      sel: null, respuestas: {}, decisiones: new Map(), analizando: null, analizadoHasta: 0, verif: new Map(), equipos: null,
     });
     $('#inicio').hidden = true;
     $('#revision').hidden = false;
@@ -70,7 +72,9 @@
     estado.frames = JSON.parse(JSON.stringify(ej.datos.frames));
     estado.pitidos = ej.datos.pitidos || [];
     estado.analizadoHasta = Infinity;
+    for (const [k, v] of Object.entries(ej.datos.verif || {})) estado.verif.set(k, v);
     recalcular();
+    if (estado.eventos.some((e) => !estado.verif.has(claveV(e)))) verificarEventos(ej.video, { parar: false });
     $('#pie').innerHTML = ej.creditos;
     $('#estado').textContent = `Análisis ya hecho: ${estado.eventos.length} jugada${estado.eventos.length === 1 ? '' : 's'} para revisar. Pulsa una para verla a cámara lenta.`;
     video.addEventListener('loadedmetadata', () => { pintarLinea(); if (estado.eventos[0]) seleccionar(estado.eventos[0], false); }, { once: true });
@@ -139,6 +143,9 @@
     });
     oculto.removeAttribute('src'); oculto.load();
     if (estado.analizando !== control) return;
+    recalcular();
+    await verificarEventos(url, control);
+    if (estado.analizando !== control) return;
     estado.analizando = null;
     recalcular();
     pintarLinea();
@@ -157,6 +164,8 @@
       const p = estado.pitidos.find((q) => q.t > e.t - 0.5 && q.t < e.t + 3);
       if (p) { e.pitido = p.t; e.puntos = Math.min(99, e.puntos + 10); }
     }
+    estado.equipos = r.equipos;
+    for (const e of r.eventos) { const v = estado.verif.get(claveV(e)); if (v) aplicarVerif(e, v); }
     estado.eventos = r.eventos;
     if (antes && !antes.manual) {
       const igual = estado.eventos.find((e) => Math.abs(e.t - antes.t) < 1);
@@ -164,6 +173,116 @@
       if (igual) Object.assign(igual, { n: igual.n });
     }
     pintarLista();
+  }
+
+  // ---------- comprobación del contacto con la postura ----------
+  const claveV = (e) => `${e.cae}@${e.tCaida.toFixed(1)}`;
+  const PARTE = { pie: 'pie', pierna: 'pierna', mano: 'mano', codo: 'brazo', cuerpo: 'cuerpo' };
+
+  function aplicarVerif(e, v) {
+    e.verificacion = v;
+    if (!v.fiable) return;
+    if (v.contacto) {
+      e.tipo = 'contacto';
+      e.texto = `Contacto del rival (${PARTE[v.parte]}) y caída`;
+      e.puntos = Math.max(e.puntos, 85);
+      if (v.rival) e.rival = v.rival;
+    } else if (e.tipo !== 'companero') {
+      e.tipo = 'sin_contacto';
+      e.texto = 'Sin contacto en la postura: posible resbalón o simulación';
+      e.puntos = Math.min(e.puntos, 35);
+    }
+  }
+
+  function cajaDe(f, id) { const i = f.ids ? f.ids.indexOf(id) : -1; return i >= 0 ? f.p[i] : null; }
+
+  /** Mide la postura del que cae y de los rivales cercanos desde que empieza a caer hasta que está en el suelo. */
+  async function verificar(e, v2) {
+    const F = estado.frames, info = estado.info, hz = info.hz;
+    const k = v2.videoWidth / info.w;
+    const eq = estado.equipos ? estado.equipos.de : new Map();
+    const mio = eq.get(e.cae);
+    const muestras = [];
+    let altura = 0;
+    for (const f of F) {
+      if (f.t < (e.tInicio ?? e.t) - 0.6 || f.t > e.tCaida + 0.01) continue;
+      const c = cajaDe(f, e.cae);
+      if (!c) continue;
+      altura = Math.max(altura, (c[3] - c[1]) * k);
+      // rivales candidatos: cerca y de otro equipo (o sin equipo conocido)
+      const h = c[3] - c[1];
+      const rivales = f.p.map((b, i) => [b, f.ids[i]]).filter(([b, id]) => id && id !== e.cae &&
+        !(mio && mio !== 'otro' && eq.get(id) === mio) &&
+        Math.abs((b[0] + b[2]) / 2 - (c[0] + c[2]) / 2) < 1.4 * Math.max(h, b[3] - b[1]) && Math.abs(b[3] - c[3]) < 0.6 * Math.max(h, b[3] - b[1]));
+      // dos muestras por fotograma analizado: en el fotograma y a mitad del siguiente (más fino en el momento del choque)
+      for (const dt of [0, 0.5 / hz]) muestras.push({ t: f.t + dt, c, rivales });
+    }
+    if (!muestras.length) return { fiable: false, motivo: 'sin datos' };
+    if (altura < 90) return { fiable: false, motivo: 'pequeño', altura: Math.round(altura) };
+    const esc = (b) => b.map((x, j) => (j < 4 ? x * k : x));
+    const poses = [];
+    let validas = 0, mejor = null;
+    for (const m of muestras) {
+      v2.currentTime = m.t + 0.001;
+      await new Promise((ok) => v2.addEventListener('seeked', ok, { once: true }));
+      const cc = esc(m.c);
+      const Lc = Postura.enCaja(v2, cc, v2.videoWidth, v2.videoHeight);
+      const okC = S.posturaFiable(Lc, cc);
+      const reg = { t: +m.t.toFixed(2), cae: okC ? Lc : null, rivales: [] };
+      let algunRival = false;
+      for (const [b, id] of m.rivales) {
+        const bb = esc(b);
+        const Lr = Postura.enCaja(v2, bb, v2.videoWidth, v2.videoHeight);
+        if (!S.posturaFiable(Lr, bb)) continue;
+        algunRival = true;
+        reg.rivales.push({ id, L: Lr });
+        if (!okC) continue;
+        const d = S.contactoPostura(Lc, Lr, altura);
+        if (d && (!mejor || d.d < mejor.d)) mejor = { ...d, t: m.t, rival: id };
+      }
+      if (okC && (algunRival || !m.rivales.length)) validas++;
+      poses.push(reg);
+    }
+    const fiable = validas >= Math.max(2, 0.4 * muestras.length);
+    const UMBRAL = 0.06; // unos 10 cm en un jugador de 1,70 m
+    const contacto = !!(fiable && mejor && mejor.d < UMBRAL);
+    return {
+      fiable, contacto, poses,
+      d: mejor ? +mejor.d.toFixed(3) : null,
+      parte: mejor ? mejor.parte : null,
+      t: mejor ? +mejor.t.toFixed(2) : null,
+      tTexto: mejor ? reloj(mejor.t) : '',
+      punto: mejor && contacto ? mejor.punto.map((x) => x / k) : null,
+      rival: mejor ? mejor.rival : null,
+      altura: Math.round(altura),
+    };
+  }
+
+  async function verificarEventos(src, control) {
+    const pendientes = estado.eventos.filter((e) => !estado.verif.has(claveV(e)) && e.tipo !== 'companero');
+    if (!pendientes.length) return;
+    const est = $('#estado');
+    const previo = est.innerHTML;
+    try {
+      est.textContent = 'Cargando el modelo de postura…';
+      await Postura.cargar();
+    } catch (err) { est.innerHTML = previo; return; }
+    const v2 = document.createElement('video');
+    v2.muted = true; v2.playsInline = true; v2.preload = 'auto'; v2.src = src;
+    await new Promise((ok) => v2.addEventListener('loadeddata', ok, { once: true }));
+    let n = 0;
+    for (const e of pendientes) {
+      if (control.parar) break;
+      est.textContent = `Comprobando el contacto con la postura de los jugadores… jugada ${++n} de ${pendientes.length}`;
+      const v = await verificar(e, v2);
+      estado.verif.set(claveV(e), v);
+      aplicarVerif(e, v);
+      pintarLista(); pintarLinea();
+      if (estado.sel === e) pintarPanel();
+    }
+    v2.removeAttribute('src'); v2.load();
+    est.innerHTML = previo.replace(/Comprobando[^<]*/, '');
+    if (!estado.analizando) est.textContent = `Análisis hecho: ${estado.eventos.length} jugada${estado.eventos.length === 1 ? '' : 's'} para revisar. Pulsa una para verla a cámara lenta.`;
   }
 
   // ---------- línea de tiempo ----------
@@ -255,6 +374,12 @@
     const num = L.indexOf(e) + 1;
     const sug = sugerencias();
     let h = `<h3>Jugada ${num} · ${reloj(e.t)}</h3><p class="sub">${esc(e.texto)}</p>`;
+    const eqs = estado.equipos;
+    if (!e.manual && eqs && eqs.colores.length === 2) {
+      const chip = (q) => q === 'A' || q === 'B' ? `<span class="chip-eq" style="background:rgb(${eqs.colores[q === 'A' ? 0 : 1].join(',')})"></span>` : '';
+      const nom = (q) => (q === 'A' || q === 'B' ? `equipo ${q}` : 'sin equipo claro');
+      h += `<p class="equipos">Cae: ${chip(e.equipoCae)}${nom(e.equipoCae)}${e.rival ? ` · ${e.tipo === 'companero' ? 'Compañero' : 'Rival'}: ${chip(e.equipoRival)}${nom(e.equipoRival)}` : ''}</p>`;
+    }
     if (!e.manual) {
       const notas = [...sug.notas];
       if (e.pitido !== undefined) notas.push(`Se oye un pitido en ${reloj(e.pitido)}.`);
@@ -415,6 +540,24 @@
     }
   }
 
+  /** De píxeles de análisis (info.w) a la pantalla, con o sin zoom. */
+  function aPantalla(x, y, rv, zoom) {
+    const k = video.videoWidth / estado.info.w;
+    x *= k; y *= k;
+    if (zoom) { const s = rv.w / zoom.w; return [rv.x + (x - zoom.x) * s, rv.y + (y - zoom.y) * s]; }
+    return [rv.x + x * rv.s, rv.y + y * rv.s];
+  }
+
+  function esqueleto(L, k, rv, zoom, color, dpr) {
+    ctx.strokeStyle = color; ctx.lineWidth = 2.5 * dpr; ctx.lineCap = 'round';
+    for (const [a, b] of S.SEGMENTOS) {
+      if (L[a][2] < 0.5 || L[b][2] < 0.5) continue;
+      const [x1, y1] = aPantalla(L[a][0] * k, L[a][1] * k, rv, zoom);
+      const [x2, y2] = aPantalla(L[b][0] * k, L[b][1] * k, rv, zoom);
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    }
+  }
+
   function dibujar() {
     const dpr = window.devicePixelRatio || 1;
     const W = Math.round(capa.clientWidth * dpr), H = Math.round(capa.clientHeight * dpr);
@@ -442,7 +585,12 @@
     const f = frameEn(t);
     if (f && f.ids) {
       if ($('#cajas').checked) {
-        f.p.forEach((c, i) => caja(c, rv, zoom, 'rgba(255,255,255,.7)', 1.2 * dpr, null));
+        const eqs = estado.equipos;
+        f.p.forEach((c, i) => {
+          const q = eqs && eqs.de.get(f.ids[i]);
+          const col = q === 'A' || q === 'B' ? `rgb(${eqs.colores[q === 'A' ? 0 : 1].join(',')})` : 'rgba(255,255,255,.6)';
+          caja(c, rv, zoom, col, 1.5 * dpr, q === 'A' || q === 'B' ? q : null);
+        });
         (f.b || []).forEach((c) => caja(c, rv, zoom, '#ffd400', 1.5 * dpr, null));
       }
       if (e && !e.manual) {
@@ -450,16 +598,34 @@
         if (t >= a - 0.3 && t <= b + 0.5) {
           f.p.forEach((c, i) => {
             if (f.ids[i] === e.cae) caja(c, rv, zoom, '#ff4d4d', 3 * dpr, 'cae');
-            else if (f.ids[i] === e.rival) caja(c, rv, zoom, '#ffa53a', 3 * dpr, e.contacto ? 'contacto' : 'cerca');
+            else if (f.ids[i] === e.rival) caja(c, rv, zoom, '#ffa53a', 3 * dpr, e.tipo === 'contacto' ? 'contacto' : e.tipo === 'companero' ? 'compañero' : 'rival');
           });
         }
+      }
+    }
+    // esqueletos medidos y punto de contacto
+    if (e && e.verificacion && e.verificacion.poses) {
+      const v = e.verificacion;
+      let mejor = null;
+      for (const ps of v.poses) if (!mejor || Math.abs(ps.t - t) < Math.abs(mejor.t - t)) mejor = ps;
+      if (mejor && Math.abs(mejor.t - t) < 0.12) {
+        const k = estado.info.w / video.videoWidth;
+        if (mejor.cae) esqueleto(mejor.cae, k, rv, zoom, '#ff4d4d', dpr);
+        for (const r of mejor.rivales) esqueleto(r.L, k, rv, zoom, '#ffa53a', dpr);
+      }
+      if (v.punto && Math.abs(t - v.t) < 0.3) {
+        const [px, py] = aPantalla(v.punto[0], v.punto[1], rv, zoom);
+        ctx.strokeStyle = '#fff'; ctx.lineWidth = 3 * dpr;
+        ctx.beginPath(); ctx.arc(px, py, 14 * dpr, 0, 2 * Math.PI); ctx.stroke();
+        ctx.strokeStyle = '#ff4d4d'; ctx.lineWidth = 2 * dpr;
+        ctx.beginPath(); ctx.arc(px, py, 18 * dpr, 0, 2 * Math.PI); ctx.stroke();
       }
     }
     // aviso del momento clave
     if (e && Math.abs(t - e.t) < 0.25) {
       ctx.fillStyle = 'rgba(255,77,77,.85)';
       ctx.font = `bold ${15 * dpr}px system-ui, sans-serif`;
-      const txt = e.manual ? 'MOMENTO MARCADO' : e.contacto ? 'CONTACTO' : 'CAÍDA';
+      const txt = e.manual ? 'MOMENTO MARCADO' : e.tipo === 'contacto' ? 'CONTACTO' : e.tipo === 'sin_contacto' || e.tipo === 'sola' ? 'CAÍDA SIN CONTACTO' : 'CAÍDA';
       const tw = ctx.measureText(txt).width;
       ctx.fillRect(W - tw - 26 * dpr, 10 * dpr, tw + 16 * dpr, 24 * dpr);
       ctx.fillStyle = '#fff'; ctx.fillText(txt, W - tw - 18 * dpr, 27 * dpr);

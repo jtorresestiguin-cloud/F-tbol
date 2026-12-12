@@ -63,7 +63,7 @@
         <button id="otro" class="btn btn-sec">Cambiar de vídeo</button>
       </div>
       <div id="estado" class="estado"></div>
-      <p class="leyenda"><span class="punto rojo"></span>contacto y caída <span class="punto naranja"></span>caída con un rival cerca <span class="punto gris"></span>caída sola o marcada a mano <span class="pito">▼</span> pitido</p>
+      <p class="leyenda"><span class="punto rojo"></span>contacto del rival (medido con la postura) <span class="punto naranja"></span>rival pegado, contacto sin confirmar <span class="punto gris"></span>sin contacto: posible resbalón <span class="pito">▼</span> pitido</p>
     </div>
 
     <aside class="columna-panel">
@@ -88,7 +88,9 @@
     <ol class="pasos">
       <li><b>Detección.</b> Un modelo de visión (YOLOX) localiza a cada persona y el balón varias veces por segundo, en tu propio navegador.</li>
       <li><b>Seguimiento.</b> Une a cada jugador de una imagen con la siguiente para saber cómo se mueve.</li>
-      <li><b>Jugadas sospechosas.</b> Marca cuando un jugador pasa de estar de pie a estar en el suelo en menos de un segundo, sobre todo si justo antes estaba pegado a un rival. También escucha el sonido por si hay un <b>pitido</b>.</li>
+      <li><b>Equipos.</b> Separa a los jugadores por el color de la camiseta: un choque entre compañeros no es falta.</li>
+      <li><b>Jugadas sospechosas.</b> Marca cuando un jugador pasa de estar de pie a estar en el suelo en menos de un segundo y mira si en ese momento había un rival pegado. También escucha el sonido por si hay un <b>pitido</b>.</li>
+      <li><b>Contacto.</b> Un segundo modelo (MediaPipe) dibuja el esqueleto de los jugadores implicados y mide si el pie, la pierna, la mano o el cuerpo del rival llega a tocar al que cae. Si nadie le toca, lo marca como <b>posible resbalón o simulación</b>. Solo es fiable si los jugadores se ven grandes (unos 90 píxeles de alto o más).</li>
       <li><b>Revisión.</b> La jugada se repite en bucle, a cámara lenta y con zoom sobre los jugadores implicados.</li>
       <li><b>Decisión.</b> Respondes unas preguntas (¿hubo contacto?, ¿cómo fue?, ¿dónde?, ¿qué impidió?) y la app aplica la <b>Regla 12</b> de las Reglas de Juego de la IFAB: falta o no, reanudación y tarjeta, con el porqué.</li>
     </ol>
@@ -103,6 +105,7 @@
 <script src="js/sospechas.js"></script>
 <script src="js/silbato.js"></script>
 <script src="js/deteccion.js"></script>
+<script src="js/postura.js"></script>
 <script src="ejemplos/ejemplos.js"></script>
 <script src="js/app.js"></script>
 </body>

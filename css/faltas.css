@@ -55,9 +55,10 @@ main { max-width: 1400px; margin: 0 auto; padding: 0 16px 40px; }
 .linea-progreso { position: absolute; left: 0; right: 0; top: 13px; height: 4px; background: var(--borde); }
 .linea-cursor { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; left: 0; pointer-events: none; }
 .marca { position: absolute; top: 5px; width: 12px; height: 20px; margin-left: -6px; border-radius: 3px; border: 0; padding: 0; cursor: pointer; }
-.marca.contacto_caida { background: var(--rojo); }
-.marca.caida_cerca { background: var(--naranja); }
-.marca.caida, .marca.manual { background: #8a9aab; }
+.marca.contacto { background: var(--rojo); }
+.marca.cerca { background: var(--naranja); }
+.marca.sola, .marca.sin_contacto, .marca.manual { background: #8a9aab; }
+.marca.companero { background: #5a6878; }
 .marca.sel { outline: 2px solid #fff; }
 .marca-pito { position: absolute; top: -2px; margin-left: -5px; color: var(--amarilla); font-size: 11px; pointer-events: none; }
 
@@ -134,3 +135,5 @@ main { max-width: 1400px; margin: 0 auto; padding: 0 16px 40px; }
   .fuentes { grid-template-columns: 1fr; }
   .lista { max-height: none; }
 }
+.equipos { font-size: .88rem; color: var(--suave); margin: -4px 0 10px; }
+.chip-eq { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin: 0 4px -1px 2px; border: 1px solid rgba(255,255,255,.4); }

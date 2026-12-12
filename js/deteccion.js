@@ -76,6 +76,20 @@
     return { P, B };
   }
 
+  // color medio del pecho (zona central de la parte de arriba de la caja), para separar equipos
+  const pecho = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+  if (pecho) { pecho.width = 4; pecho.height = 4; }
+  const pctx = pecho ? pecho.getContext('2d', { willReadFrequently: true }) : null;
+  function colorPecho(fuente, c) {
+    const w = c[2] - c[0], h = c[3] - c[1];
+    pctx.drawImage(fuente, c[0] + 0.3 * w, c[1] + 0.18 * h, 0.4 * w, 0.27 * h, 0, 0, 4, 4);
+    const d = pctx.getImageData(0, 0, 4, 4).data;
+    const r = [], g = [], b = [];
+    for (let i = 0; i < d.length; i += 4) { r.push(d[i]); g.push(d[i + 1]); b.push(d[i + 2]); }
+    const med = (L) => L.sort((x, y) => x - y)[L.length >> 1];
+    return [med(r), med(g), med(b)];
+  }
+
   function nms(L, umbral) {
     L.sort((a, b) => b[4] - a[4]);
     const out = [];
@@ -96,7 +110,8 @@
       P = P.concat(r.P); B = B.concat(r.B);
     }
     const red = (c) => c.map((v, i) => (i < 4 ? Math.round(v * 10) / 10 : Math.round(v * 100) / 100));
-    return { p: nms(P, 0.5).map(red), b: nms(B, 0.3).slice(0, 3).map(red) };
+    const p = nms(P, 0.5).map(red);
+    return { p, b: nms(B, 0.3).slice(0, 3).map(red), c: p.map((c) => colorPecho(fuente, c)) };
   }
 
   // miniatura 16x9 en gris: sirve para notar los cambios de plano
