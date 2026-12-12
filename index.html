@@ -3,36 +3,35 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Anticipar la jugada · Analizador táctico</title>
-<meta name="claude:search" content="Analizador táctico de fútbol que reproduce jugadas reales sobre un campo visto desde arriba. Al pausar, valora las opciones del jugador con balón (tirar, pasar o conducir) con probabilidad de éxito y valor esperado en goles, y muestra el control del espacio y una lectura defensiva. Herramienta de análisis de vídeo y entrenamiento con datos de seguimiento.">
+<title>Anticipar la jugada · Vídeo real</title>
 <link rel="stylesheet" href="css/estilo.css">
+<link rel="stylesheet" href="css/video.css">
 </head>
 <body>
 <header class="cabecera">
   <div>
     <h1>Anticipar la jugada <span>con datos</span></h1>
-    <p class="sub">Pausa cualquier momento y mira qué opciones tenía el jugador con balón, con qué probabilidad salían y cuál daba más.</p>
+    <p class="sub">Partido real. Dale a pausa en cualquier momento: verás sobre la imagen las opciones que tenía el jugador con balón, con qué probabilidad salían y cuál era la mejor.</p>
   </div>
-  <label class="selector">
-    <span>Jugada</span>
-    <select id="jugada"></select>
-  </label>
+  <a class="enlace" href="campo.html">Más jugadas en campo 2D →</a>
 </header>
 
 <main class="principal">
   <section class="zona-campo">
-    <div class="lienzo-envoltorio">
-      <canvas id="campo" aria-label="Campo con la posición de los jugadores"></canvas>
+    <div class="escenario" id="escenario">
+      <video id="video" playsinline muted preload="auto" src="video/partido.mp4"></video>
+      <canvas id="capa" aria-label="Análisis dibujado sobre el vídeo"></canvas>
       <div id="aviso" class="aviso" hidden></div>
+      <button id="grande" class="btn-grande" aria-label="Reproducir">▶</button>
     </div>
 
     <div class="controles">
       <button id="play" class="btn-play" aria-label="Reproducir">▶</button>
       <div class="linea-tiempo">
-        <input id="tiempo" type="range" min="0" max="100" step="0.01" value="0" aria-label="Momento de la jugada">
+        <input id="tiempo" type="range" min="0" max="61.6" step="0.1" value="0" aria-label="Momento del vídeo">
         <div id="marcas" class="marcas"></div>
       </div>
-      <span id="reloj" class="reloj">0,0 s</span>
+      <span id="reloj" class="reloj">0:00</span>
     </div>
 
     <div class="opciones-vista">
@@ -40,8 +39,8 @@
         <button data-vista="ataque" class="activo">Ataque</button>
         <button data-vista="defensa">Defensa</button>
       </div>
-      <label><input type="checkbox" id="verControl" checked> Control del espacio</label>
-      <label><input type="checkbox" id="verVel" checked> Velocidades</label>
+      <label><input type="checkbox" id="verMarcas" checked> Marcar jugadores</label>
+      <label><input type="checkbox" id="verControl"> Control del espacio</label>
       <label>Velocidad
         <select id="velocidad">
           <option value="0.25">0,25×</option>
@@ -52,32 +51,37 @@
     </div>
 
     <div class="momentos">
-      <span class="etq">Momentos clave:</span>
+      <span class="etq">Momentos para pausar:</span>
       <div id="momentos"></div>
     </div>
+    <p class="creditos" id="creditos"></p>
   </section>
 
-  <aside class="panel" id="panel">
+  <aside class="panel">
     <div id="analisis"></div>
+    <h3 class="titulo-mapa">Vista desde arriba</h3>
+    <canvas id="mapa" class="mapa" aria-label="Mapa del campo visto desde arriba"></canvas>
+    <p class="meta" id="nota-mapa"></p>
   </aside>
 </main>
 
-<details class="explicacion">
-  <summary>¿Cómo se calcula?</summary>
+<details class="explicacion" open>
+  <summary>¿Cómo se ha sacado esto de un vídeo?</summary>
   <div>
-    <p><b>Datos.</b> Partidos reales de ejemplo publicados por Metrica Sports, con la posición de los 22 jugadores y del balón 25 veces por segundo. Las velocidades salen de esas posiciones. El equipo que ataca siempre va hacia la derecha.</p>
-    <p><b>Control del espacio.</b> Modelo de William Spearman (2017): para cada punto del campo calcula quién llegaría antes si el balón fuera allí, según la posición, la velocidad y el tiempo de reacción de cada jugador. Amarillo = lo controla el equipo con balón; azul = lo controla el rival.</p>
-    <p><b>Tirar.</b> Probabilidad de gol (xG) según la distancia, el ángulo, los defensores en la trayectoria, la presión sobre el tirador y la posición del portero.</p>
-    <p><b>Pasar.</b> Probabilidad de que el receptor controle el balón (control del espacio en el punto de destino, al pie o al espacio) y de que nadie corte la línea de pase.</p>
-    <p><b>Conducir.</b> Probabilidad de avanzar 7 metros antes de que un defensor llegue a cerrar.</p>
-    <p><b>Valor esperado.</b> Probabilidad de éxito × amenaza de la zona a la que llega el balón (lo cerca que se está del gol), menos lo que cuesta perder el balón allí. Se mide en goles esperados: 0,10 significa que, de media, esa acción acaba en gol 1 de cada 10 veces.</p>
-    <p class="nota">Son modelos simplificados pensados para entrenamiento y repaso de vídeo: los números muestran tendencias, no certezas. No tienen en cuenta la calidad de cada jugador ni la pierna buena.</p>
-    <p class="nota">Datos: <a href="https://github.com/metrica-sports/sample-data" target="_blank" rel="noopener">Metrica Sports – sample data</a>.</p>
+    <ol class="pasos">
+      <li><b>Detectar personas y balón</b> en cada fotograma con un modelo de visión abierto (YOLOX).</li>
+      <li><b>Separar equipos</b> por el color de la camiseta: celeste, azul marino, portero y árbitro.</li>
+      <li><b>Calibrar el campo</b>: con la línea de medio campo, el círculo central y las porterías se calcula dónde está la cámara (a unos 2 m de altura, en la banda) y hacia dónde mira. Así cada píxel del césped se convierte en metros.</li>
+      <li><b>Seguir la cámara</b>: se emparejan puntos del fondo (árboles, vallas) entre fotogramas para saber cuánto gira y hace zoom.</li>
+      <li><b>Seguir a cada jugador</b> y calcular su velocidad.</li>
+      <li><b>Analizar</b> con los mismos modelos que la vista 2D: control del espacio, probabilidad de pase, de gol (xG) y de conducir.</li>
+    </ol>
+    <p class="nota"><b>Límites.</b> La cámara solo ve una parte del campo: los jugadores que no salen en el plano no cuentan, y eso puede hacer que una opción parezca más fácil de lo que era. Las medidas tienen un error de 1 a 3 metros. No se reconocen los dorsales: los compañeros del que lleva el balón se marcan con letras (A, B, C…) y los rivales con números. En los últimos 18 segundos quien grababa se movió y la calibración deja de ser fiable, así que ese tramo no se analiza.</p>
   </div>
 </details>
 
-<script src="datos/jugadas.js"></script>
+<script src="datos/video.js"></script>
 <script src="js/modelos.js"></script>
-<script src="js/app.js"></script>
+<script src="js/video.js"></script>
 </body>
 </html>

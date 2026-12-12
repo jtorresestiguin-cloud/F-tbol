@@ -37,6 +37,8 @@
   const T_CONTROL = 3 * Math.log(10) * (Math.sqrt(3) * P.sigma / Math.PI + 1 / P.lambdaAt);
 
   const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
+  /** Nombre corto de un jugador para los textos ("el 9" o "B"). */
+  const quien = (j) => j.nombre || `el ${j.dorsal}`;
 
   /** Tiempo que tarda un jugador {x,y,vx,vy} en llegar a (tx,ty). */
   function tiempoLlegada(j, tx, ty, reaccion = P.reaccion) {
@@ -243,7 +245,7 @@
       const adelanto = Math.min(1.5, tB);
       const destinos = [[r.x, r.y, 'al pie']];
       const sx = r.x + r.vx * adelanto, sy = r.y + r.vy * adelanto;
-      if (Math.hypot(r.vx, r.vy) > 2 && Math.abs(sx) < 52 && Math.abs(sy) < 33.5) destinos.push([sx, sy, 'al espacio']);
+      if (Math.hypot(r.vx, r.vy) > 2 && Math.abs(sx) < CAMPO.largo / 2 - 0.5 && Math.abs(sy) < CAMPO.ancho / 2 - 0.5) destinos.push([sx, sy, 'al espacio']);
 
       let mejor = null;
       for (const [tx, ty, como] of destinos) {
@@ -265,9 +267,9 @@
       }
       const largo = dist(bx, by, mejor.tx, mejor.ty);
       const det = [`${Math.round(largo)} m ${mejor.como}`, mejor.raso ? 'raso' : 'por alto'];
-      if (mejor.linea.quien) det.push(`línea vigilada por el ${mejor.linea.quien.dorsal}`);
+      if (mejor.linea.quien) det.push(`línea vigilada por ${quien(mejor.linea.quien)}`);
       lista.push({
-        tipo: 'pase', etiqueta: `Pase al ${r.dorsal}`, receptor: r, destino: [mejor.tx, mejor.ty],
+        tipo: 'pase', etiqueta: r.nombre ? `Pase a ${r.nombre}` : `Pase al ${r.dorsal}`, receptor: r, destino: [mejor.tx, mejor.ty],
         exito: mejor.exito, valorExito: mejor.v, ve: mejor.ve, detalle: det.join(' · '),
         cortador: mejor.linea.quien,
       });
@@ -279,17 +281,17 @@
     for (const a of [angGol, angGol + 0.6, angGol - 0.6, angGol + 1.2, angGol - 1.2]) {
       const metros = 7;
       let tx = bx + Math.cos(a) * metros, ty = by + Math.sin(a) * metros;
-      tx = Math.min(52, tx); ty = Math.max(-33.5, Math.min(33.5, ty));
+      tx = Math.min(CAMPO.largo / 2 - 0.5, tx); ty = Math.max(-CAMPO.ancho / 2 + 0.5, Math.min(CAMPO.ancho / 2 - 0.5, ty));
       if (usadas.some(([ux, uy]) => dist(ux, uy, tx, ty) < 3)) continue;
       usadas.push([tx, ty]);
       const tPort = 0.2 + dist(bx, by, tx, ty) / 5.5;       // conducir es algo más lento
-      let tDef = Infinity, quien = null;
+      let tDef = Infinity, cierra = null;
       for (const d of defensores) {
         // ¿quién llega antes a algún punto del recorrido?
         for (const u of [0.35, 0.7, 1]) {
           const px = bx + u * (tx - bx), py = by + u * (ty - by);
           const t = tiempoLlegada(d, px, py, 0.3) - u * tPort;
-          if (t < tDef) { tDef = t; quien = d; }
+          if (t < tDef) { tDef = t; cierra = d; }
         }
       }
       const exito = 0.92 / (1 + Math.exp(-K * (tDef - 0.25)));
@@ -298,7 +300,7 @@
       const nombre = Math.abs(a - angGol) < 0.1 ? 'hacia portería'
         : (Math.abs(ty) < Math.abs(by) ? 'hacia dentro' : 'hacia la banda');
       const det = [`${metros} m ${nombre}`];
-      if (quien && tDef < 0.8) det.push(`el ${quien.dorsal} llega a cerrar`);
+      if (cierra && tDef < 0.8) det.push(`${quien(cierra)} llega a cerrar`);
       lista.push({
         tipo: 'conduccion', etiqueta: `Conducir ${nombre}`, destino: [tx, ty],
         exito, valorExito: v, ve, detalle: det.join(' · '),
@@ -326,7 +328,7 @@
     }
     const peligros = [];
     const usados = new Set([pres && pres.id]);
-    for (const o of opcs.filter(o => o.tipo === 'pase' && o.ve > 0).slice(0, 3)) {
+    for (const o of opcs.filter(o => o.tipo === 'pase' && o.exito > 0.3).slice(0, 3)) {
       // el defensor que antes puede ponerse en la línea de pase o encima del receptor
       let mejor = null, tMejor = Infinity, como = '';
       for (const d of campo) {
@@ -344,8 +346,13 @@
     return { presion: pres, tPresion: tPres, peligros };
   }
 
+  /** Cambia las medidas del campo (por defecto 105 x 68 m). */
+  function configurarCampo(largo, ancho) {
+    CAMPO.largo = largo; CAMPO.ancho = ancho; PORTERIA.x = largo / 2;
+  }
+
   global.Modelos = {
-    CAMPO, PORTERIA, P,
-    controlPunto, controlEspacio, xg, xgBase, valorZona, opciones, lecturaDefensiva, tiempoLlegada,
+    CAMPO, PORTERIA, P, configurarCampo,
+    quien, controlPunto, controlEspacio, xg, xgBase, valorZona, opciones, lecturaDefensiva, tiempoLlegada,
   };
 })(typeof window !== 'undefined' ? window : globalThis);
