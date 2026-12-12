@@ -221,29 +221,34 @@
     if (altura < 90) return { fiable: false, motivo: 'pequeño', altura: Math.round(altura) };
     const esc = (b) => b.map((x, j) => (j < 4 ? x * k : x));
     const poses = [];
-    let validas = 0, mejor = null;
+    let validas = 0, soloCae = 0, mejor = null;
     for (const m of muestras) {
       v2.currentTime = m.t + 0.001;
       await new Promise((ok) => v2.addEventListener('seeked', ok, { once: true }));
       const cc = esc(m.c);
       const Lc = Postura.enCaja(v2, cc, v2.videoWidth, v2.videoHeight);
-      const okC = S.posturaFiable(Lc, cc);
+      const okC = S.posturaFiable(Lc, cc) && S.posturaEnCaja(Lc, cc);
       const reg = { t: +m.t.toFixed(2), cae: okC ? Lc : null, rivales: [] };
       let algunRival = false;
+      const hayRivales = m.rivales.length > 0;
       for (const [b, id] of m.rivales) {
         const bb = esc(b);
         const Lr = Postura.enCaja(v2, bb, v2.videoWidth, v2.videoHeight);
-        if (!S.posturaFiable(Lr, bb)) continue;
+        if (!S.posturaFiable(Lr, bb) || !S.posturaEnCaja(Lr, bb)) continue;
+        if (okC && S.mismaPersona(Lc, Lr, altura)) continue; // el modelo ha vuelto a encontrar al que cae
         algunRival = true;
         reg.rivales.push({ id, L: Lr });
         if (!okC) continue;
         const d = S.contactoPostura(Lc, Lr, altura);
         if (d && (!mejor || d.d < mejor.d)) mejor = { ...d, t: m.t, rival: id };
       }
-      if (okC && (algunRival || !m.rivales.length)) validas++;
+      if (okC && algunRival) validas++;
+      if (okC && !hayRivales) soloCae++;
       poses.push(reg);
     }
-    const fiable = validas >= Math.max(2, 0.4 * muestras.length);
+    // fiable: se ven bien el que cae y el rival a la vez en al menos la mitad de las imágenes
+    // (o el que cae se ve bien y no hay ningún rival cerca)
+    const fiable = validas >= Math.max(3, 0.5 * muestras.length) || (validas === 0 && soloCae >= Math.max(3, 0.6 * muestras.length));
     const UMBRAL = 0.06; // unos 10 cm en un jugador de 1,70 m
     const contacto = !!(fiable && mejor && mejor.d < UMBRAL);
     return {

@@ -1,5 +1,5 @@
 /* Postura de cada jugador (33 puntos del cuerpo) con MediaPipe Pose Landmarker (Google, Apache-2.0).
- * Se ejecuta "de arriba abajo": se recorta la caja de cada jugador, se amplía y se busca una sola persona. */
+ * Se ejecuta "de arriba abajo": se recorta la caja de cada jugador, se amplía y, entre las personas que aparezcan, se elige la que encaja con su caja. */
 (function (global) {
   'use strict';
   let marcador = null;
@@ -14,7 +14,7 @@
     marcador = await vision.PoseLandmarker.createFromOptions(archivos, {
       baseOptions: { modelAssetPath: new URL('modelos/pose_landmarker_full.task', location.href).href, delegate: 'CPU' },
       runningMode: 'IMAGE',
-      numPoses: 1,
+      numPoses: 3,
       minPoseDetectionConfidence: 0.3,
       minPosePresenceConfidence: 0.3,
     });
@@ -39,8 +39,20 @@
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(fuente, sx, sy, sw, sh, 0, 0, lienzo.width, lienzo.height);
     const r = marcador.detect(lienzo);
-    const L = r.landmarks && r.landmarks[0];
-    if (!L) return null;
+    if (!r.landmarks || !r.landmarks.length) return null;
+    // si hay varias personas en el recorte, la que mejor encaja con la caja del jugador
+    const caj = [(x1 - sx) / sw, (y1 - sy) / sh, (x2 - sx) / sw, (y2 - sy) / sh];
+    let L = null, mejor = -1;
+    for (const cand of r.landmarks) {
+      const v = cand.filter((p) => (p.visibility ?? 1) > 0.5);
+      if (v.length < 8) continue;
+      const bx = [Math.min(...v.map((p) => p.x)), Math.min(...v.map((p) => p.y)), Math.max(...v.map((p) => p.x)), Math.max(...v.map((p) => p.y))];
+      const ix = Math.max(0, Math.min(bx[2], caj[2]) - Math.max(bx[0], caj[0])), iy = Math.max(0, Math.min(bx[3], caj[3]) - Math.max(bx[1], caj[1]));
+      const inter = ix * iy, u = (bx[2] - bx[0]) * (bx[3] - bx[1]) + (caj[2] - caj[0]) * (caj[3] - caj[1]) - inter;
+      const s = u > 0 ? inter / u : 0;
+      if (s > mejor) { mejor = s; L = cand; }
+    }
+    if (!L || mejor < 0.3) return null;
     return L.map((p) => [
       Math.round((sx + p.x * sw) * 10) / 10,
       Math.round((sy + p.y * sh) * 10) / 10,

@@ -122,6 +122,16 @@
           if (alto(c) < 0.75 * ref) sigue++;
         }
         if (total < 2 || sigue < 0.6 * total) continue;
+        // tapado, no caído: la caja se encoge porque otro jugador más cerca de la cámara le tapa
+        let tapado = 0, vistos = 0;
+        for (let m = n; m < P.length && P[m].k <= k + 0.8 * hz; m++) {
+          const c = P[m].caja, f = frames[P[m].k];
+          vistos++;
+          const area = alto(c) * ancho(c);
+          if (f.p.some((o) => o !== c && o[3] > c[3] + 0.1 * ref &&
+            (Math.max(0, Math.min(o[2], c[2]) - Math.max(o[0], c[0])) * Math.max(0, Math.min(o[3], c[3]) - Math.max(o[1], c[1]))) > 0.5 * area)) tapado++;
+        }
+        if (tapado >= 0.5 * vistos) continue;
         // la caja no debe hacerse pequeña por alejarse: el pie apenas se mueve hacia arriba en la imagen
         const cRef = P.find((x) => x.k === kRef).caja;
         if (cRef[3] - caja[3] > 0.3 * ref) continue; // quien cae se queda donde estaba: el pie no sube en la imagen
@@ -327,6 +337,24 @@
     return dentro >= 0.85 * vis;
   }
 
+  /** ¿Son dos posturas la misma persona? (pasa si el recorte del rival incluye al que cae y el modelo elige a este) */
+  function mismaPersona(A, B, altura) {
+    let d = 0, n = 0;
+    for (const i of [0, 11, 12, 23, 24, 25, 26, 27, 28]) {
+      if (A[i][2] < 0.5 || B[i][2] < 0.5) continue;
+      d += Math.hypot(A[i][0] - B[i][0], A[i][1] - B[i][1]); n++;
+    }
+    return n >= 4 && d / n < 0.12 * altura;
+  }
+
+  /** ¿La postura cae dentro de la caja de su jugador? (centro de las caderas y hombros dentro de la caja) */
+  function posturaEnCaja(L, caja) {
+    const P = [11, 12, 23, 24].map((i) => L[i]).filter((p) => p[2] > 0.5);
+    if (P.length < 2) return false;
+    const x = P.reduce((s, p) => s + p[0], 0) / P.length, y = P.reduce((s, p) => s + p[1], 0) / P.length;
+    return x > caja[0] && x < caja[2] && y > caja[1] && y < caja[3];
+  }
+
   /**
    * Distancia mínima entre una parte del rival y el cuerpo del que cae, en alturas de jugador.
    * Devuelve {d, parte, punto} o null.
@@ -371,7 +399,7 @@
     return s;
   }
 
-  const api = { analizar, seguir, caidas, sugerencias, iou, equipos, contactoPostura, posturaFiable, SEGMENTOS };
+  const api = { analizar, seguir, caidas, sugerencias, iou, equipos, contactoPostura, posturaFiable, mismaPersona, posturaEnCaja, SEGMENTOS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.Sospechas = api;
 })(typeof window !== 'undefined' ? window : globalThis);
