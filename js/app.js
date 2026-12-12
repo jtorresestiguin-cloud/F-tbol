@@ -34,7 +34,7 @@
   };
   const clave = (e) => `${e.tipo}@${e.t.toFixed(2)}`;
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const COLOR = { contacto: '#ff4d4d', cerca: '#ffa53a', sin_contacto: '#8a9aab', sola: '#8a9aab', companero: '#5a6878', manual: '#8a9aab' };
+  const COLOR = { contacto: '#ff4d4d', cerca: '#ffa53a', sin_contacto: '#8a9aab', sola: '#8a9aab', companero: '#5a6878', manual: '#8a9aab', frenazo: '#b48cff', pide: '#3fb6ff' };
 
   function todos() {
     return [...estado.eventos, ...estado.manuales].sort((a, b) => a.t - b.t);
@@ -184,6 +184,18 @@
 
   function aplicarVerif(e, v) {
     e.verificacion = v;
+    if (e.tipo === 'frenazo') {
+      if (!v.fiable) return;
+      if (v.contacto) {
+        e.texto = `Frenado en seco con contacto del rival (${PARTE[v.parte]}): posible ${v.parte === 'mano' || v.parte === 'codo' ? 'agarrón o empujón' : 'bloqueo o carga'}`;
+        e.puntos = Math.max(e.puntos, 65);
+        if (v.rival) e.rival = v.rival;
+      } else {
+        e.texto = 'Frenado en seco sin contacto en la postura: probablemente se paró a defender';
+        e.puntos = Math.min(e.puntos, 20);
+      }
+      return;
+    }
     if (v.caida && !v.caida.cae) {
       // la postura no ve una caída: probablemente un falso aviso (se agacha, gira, o la caja se deformó)
       e.texto += ' · la postura no confirma la caída';
@@ -310,7 +322,7 @@
     $('#linea-analizado').style.width = `${Math.min(100, (estado.analizadoHasta / D) * 100)}%`;
     for (const e of todos()) {
       const m = document.createElement('button');
-      m.className = `marca ${e.tipo}` + (estado.sel === e ? ' sel' : '');
+      m.className = `marca ${e.pide ? 'pide' : e.tipo}` + (estado.sel === e ? ' sel' : '');
       m.style.left = `${(e.t / D) * 100}%`;
       m.title = `${reloj(e.t)} · ${e.texto}`;
       m.onclick = (ev) => { ev.stopPropagation(); seleccionar(e); };
@@ -380,6 +392,23 @@
     return estado.sel && !estado.sel.manual ? S.sugerencias(estado.sel) : { notas: [] };
   }
 
+  // ---------- petición de revisión (FVS) ----------
+  const CAMPO = { nada: 'Sin falta', falta: 'Falta sin tarjeta', amarilla: 'Falta y amarilla', roja: 'Falta y roja', penalti: 'Penalti' };
+  function categoria(d) {
+    if (!d.falta) return 'nada';
+    if (d.reanudacion.startsWith('Penalti')) return 'penalti';
+    return d.tarjeta || 'falta';
+  }
+  function resultadoFVS(e, d) {
+    if (!e.pide || !e.pide.campo) return null;
+    const campo = CAMPO[e.pide.campo];
+    if (d.concluyente === false) return { cambia: false, texto: `Se mantiene lo decidido en el campo (${campo.toLowerCase()}): la imagen no es concluyente.` };
+    const c = categoria(d);
+    if (c === e.pide.campo) return { cambia: false, texto: `Se confirma lo decidido en el campo: ${campo.toLowerCase()}.` };
+    return { cambia: true, texto: `Se cambia lo decidido en el campo: ${campo.toLowerCase()} → ${CAMPO[c].toLowerCase()}${c === 'penalti' && d.tarjeta ? ` y ${d.tarjeta}` : ''}.` };
+  }
+  const QUIEN = { A: 'el equipo A', B: 'el equipo B', arbitro: 'el árbitro' };
+
   function notasApp(e, sug) {
     const notas = [...sug.notas];
     if (e.pitido !== undefined) notas.push(`Se oye un pitido en ${reloj(e.pitido)}.`);
@@ -404,6 +433,13 @@
     const v = e.verificacion;
     const t0 = e.tInicio ?? e.t;
     const tc = v && v.contacto && v.t != null ? v.t : t0 + 0.15;
+    if (e.tipo === 'frenazo') {
+      return [
+        { t: Math.max(0, t0 - 0.6), n: 'Corriendo' },
+        { t: v && v.contacto && v.t != null ? v.t : t0, n: v && v.contacto ? 'Contacto' : 'Frenazo' },
+        { t: e.tCaida, n: 'Después' },
+      ];
+    }
     return [
       { t: Math.max(0, t0 - 0.5), n: 'Antes' },
       { t: tc, n: v && v.contacto ? 'Contacto' : e.tipo === 'cerca' ? 'Choque' : 'Empieza a caer' },
@@ -481,6 +517,13 @@
       const nom = (q) => (q === 'A' || q === 'B' ? `equipo ${q}` : 'sin equipo claro');
       h += `<p class="equipos">Cae: ${chip(e.equipoCae)}${nom(e.equipoCae)}${e.rival ? ` · ${e.tipo === 'companero' ? 'Compañero' : 'Rival'}: ${chip(e.equipoRival)}${nom(e.equipoRival)}` : ''}</p>`;
     }
+    if (e.pide) {
+      const sel = (id, ops, v) => `<select data-pide="${id}">${ops.map(([k, t]) => `<option value="${k}"${k === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
+      h += '<div class="pide"><b>Revisión pedida (como en el Football Video Support)</b>' +
+        `<label>¿Quién la pide? ${sel('quien', [['', 'Elige…'], ['A', 'Equipo A'], ['B', 'Equipo B'], ['arbitro', 'El propio árbitro']], e.pide.quien)}</label>` +
+        `<label>¿Qué se decidió en el campo? ${sel('campo', [['', 'Elige…'], ...Object.entries(CAMPO)], e.pide.campo)}</label>` +
+        '<small>Solo se cambia lo decidido en el campo si la imagen muestra un error claro.</small></div>';
+    }
     if (!e.manual) h += '<div class="claves" id="claves" aria-label="Fotogramas clave"></div>';
     const q = R.siguiente(estado.respuestas);
     const ciega = $('#ciega').checked && !!q; // revisión a ciegas: la sugerencia se ve al final
@@ -513,6 +556,8 @@
         h += `<p class="zona-gris">Zona gris · si la ves ${esc(R.INTENSIDAD[d.grados[1]].toLowerCase())}:</p>` +
           `<div class="decision alternativa"><div class="tarjeta ${a.tarjeta || 'ninguna'}"></div><div><div class="titulo">${t2}</div><div class="reanuda">${esc(a.reanudacion)}</div>${a.tarjeta ? `<div>${esc(a.motivo)}</div>` : ''}</div></div>`;
       }
+      const rf = resultadoFVS(e, d);
+      if (rf) h += `<p class="resultado-fvs ${rf.cambia ? 'cambia' : 'mantiene'}">${esc(rf.texto)}</p>`;
       const cmp = comparar(e, sug, estado.respuestas);
       if (cmp) h += `<p class="comparacion ${cmp.ok ? 'coincide' : 'difiere'}">${esc(cmp.texto)}</p>`;
       h += `<b>Por qué</b><ul class="porque">${d.porque.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`;
@@ -525,6 +570,14 @@
     p.innerHTML = h;
     if (!e.manual) pintarClaves(e);
 
+    p.querySelectorAll('[data-pide]').forEach((s2) => {
+      s2.onchange = () => {
+        e.pide[s2.dataset.pide] = s2.value;
+        const g2 = estado.decisiones.get(clave(e));
+        if (g2) g2.e = e;
+        pintarPanel(); pintarInforme(); pintarLinea();
+      };
+    });
     p.querySelectorAll('.opcion').forEach((b) => {
       b.onclick = () => {
         estado.respuestas = R.limpiar({ ...estado.respuestas, [q.id]: b.dataset.v });
@@ -578,8 +631,17 @@
   function textoInforme() {
     const L = [...estado.decisiones.values()].sort((a, b) => a.e.t - b.e.t);
     let s = `Informe de revisión — ${estado.nombre}\n${new Date().toLocaleString('es-ES')}\n\n`;
+    const pedidas = L.filter((x) => x.e.pide);
+    if (pedidas.length) {
+      const cambios = pedidas.filter((x) => { const rf = resultadoFVS(x.e, x.d); return rf && rf.cambia; }).length;
+      s += `Revisiones pedidas: ${pedidas.length} · decisiones cambiadas: ${cambios}\n\n`;
+    }
     L.forEach((x, i) => {
       s += `${i + 1}. ${reloj(x.e.t)} — ${lineaInforme(x.d)}\n`;
+      if (x.e.pide) {
+        const rf = resultadoFVS(x.e, x.d);
+        s += `   Revisión pedida${x.e.pide.quien ? ` por ${QUIEN[x.e.pide.quien]}` : ''}.${rf ? ` ${rf.texto}` : ''}\n`;
+      }
       for (const r of R.respondidas(x.respuestas)) s += `   · ${r.pregunta} ${r.respuesta}\n`;
       if (x.d.alternativa) s += `   Zona gris: con la otra lectura sería ${lineaInforme(x.d.alternativa)}\n`;
       s += `   Motivo: ${x.d.porque.join(' ')}\n   ${x.d.regla}\n`;
@@ -750,7 +812,7 @@
     if (e && Math.abs(t - e.t) < 0.25) {
       ctx.fillStyle = 'rgba(255,77,77,.85)';
       ctx.font = `bold ${15 * dpr}px system-ui, sans-serif`;
-      const txt = e.manual ? 'MOMENTO MARCADO' : e.tipo === 'contacto' ? 'CONTACTO' : e.tipo === 'sin_contacto' || e.tipo === 'sola' ? 'CAÍDA SIN CONTACTO' : 'CAÍDA';
+      const txt = e.pide ? 'REVISIÓN PEDIDA' : e.manual ? 'MOMENTO MARCADO' : e.tipo === 'frenazo' ? 'FRENADO EN SECO' : e.tipo === 'contacto' ? 'CONTACTO' : e.tipo === 'sin_contacto' || e.tipo === 'sola' ? 'CAÍDA SIN CONTACTO' : 'CAÍDA';
       const tw = ctx.measureText(txt).width;
       ctx.fillRect(W - tw - 26 * dpr, 10 * dpr, tw + 16 * dpr, 24 * dpr);
       ctx.fillStyle = '#fff'; ctx.fillText(txt, W - tw - 18 * dpr, 27 * dpr);
@@ -774,6 +836,13 @@
     video.pause();
     const t = video.currentTime;
     const e = { tipo: 'manual', manual: true, texto: 'Jugada marcada a mano', t, tCaida: t, puntos: 0, zona: null };
+    estado.manuales.push(e);
+    seleccionar(e, false);
+  };
+  $('#pedir').onclick = () => {
+    video.pause();
+    const t = video.currentTime;
+    const e = { tipo: 'manual', manual: true, pide: { quien: '', campo: '' }, texto: 'Revisión pedida', t, tCaida: t, puntos: 0, zona: null };
     estado.manuales.push(e);
     seleccionar(e, false);
   };

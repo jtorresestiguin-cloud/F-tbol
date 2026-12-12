@@ -57,6 +57,8 @@ main { max-width: 1400px; margin: 0 auto; padding: 0 16px 40px; }
 .marca { position: absolute; top: 5px; width: 12px; height: 20px; margin-left: -6px; border-radius: 3px; border: 0; padding: 0; cursor: pointer; }
 .marca.contacto { background: var(--rojo); }
 .marca.cerca { background: var(--naranja); }
+.marca.frenazo { background: #b48cff; }
+.marca.pide { background: #3fb6ff; }
 .marca.sola, .marca.sin_contacto, .marca.manual { background: #8a9aab; }
 .marca.companero { background: #5a6878; }
 .marca.sel { outline: 2px solid #fff; }
@@ -152,3 +154,12 @@ main { max-width: 1400px; margin: 0 auto; padding: 0 16px 40px; }
 .comparacion { padding: 6px 10px; border-radius: 6px; font-size: .9rem; }
 .comparacion.coincide { background: rgba(61,220,132,.1); color: #3ddc84; }
 .comparacion.difiere { background: rgba(255,165,58,.12); color: #ffa53a; }
+
+.punto.morado { background: #b48cff; }
+/* petición de revisión (FVS) */
+.pide { display: grid; gap: 8px; background: rgba(63,182,255,.08); border-left: 3px solid var(--acento); padding: 8px 10px; border-radius: 6px; margin-bottom: 12px; font-size: .9rem; }
+.pide label { display: grid; grid-template-columns: 1fr 1.3fr; gap: 8px; align-items: center; }
+.pide select { background: var(--panel2); color: inherit; border: 1px solid #2a3a4c; border-radius: 6px; padding: 5px; font: inherit; }
+.resultado-fvs { padding: 8px 10px; border-radius: 6px; font-weight: 700; margin: 6px 0; }
+.resultado-fvs.mantiene { background: rgba(61,220,132,.1); color: #3ddc84; }
+.resultado-fvs.cambia { background: rgba(255,77,77,.12); color: #ff7b7b; }

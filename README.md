@@ -2,7 +2,7 @@
 
 Sube el vídeo de un partido. La app:
 
-1. **Localiza las jugadas sospechosas.** Detecta a los jugadores con un modelo de visión, los separa por **equipos** según el color de la camiseta, sigue su movimiento y marca cuándo uno **cae al suelo**. También busca el **pitido** del árbitro en el sonido.
+1. **Localiza las jugadas sospechosas.** Detecta a los jugadores con un modelo de visión, los separa por **equipos** según el color de la camiseta, sigue su movimiento y marca cuándo uno **cae al suelo** o **se frena en seco** con un rival pegado (posible agarrón o empujón sin caída). También busca el **pitido** del árbitro en el sonido.
 2. **Comprueba si hubo contacto.** Dibuja el **esqueleto** de quien cae y de los rivales cercanos (33 puntos del cuerpo) y mide si el pie, la pierna, la mano o el cuerpo de un rival llega a tocarle mientras cae. Así distingue un **choque** de un **resbalón o una simulación**, y no cuenta los choques entre compañeros.
 3. **Te deja revisarlas como en el VAR.** Repetición en bucle, a cámara lenta (½×, ¼×), imagen a imagen y con **zoom** automático sobre los jugadores implicados. Cada jugada trae tres **fotogramas clave** (antes, choque y en el suelo). Con la **revisión a ciegas** decides antes de ver lo que midió la app, y al final te dice si coincidís.
 4. **Te guía con el reglamento.** Respondes unas preguntas (¿hubo contacto?, ¿qué acción fue?, ¿imprudente, temeraria o con fuerza excesiva?, ¿dentro del área?, ¿evitó una ocasión manifiesta de gol?, ¿hubo ventaja?) y la app aplica la **Regla 12** de la IFAB. Te da la decisión técnica (sin falta, tiro libre directo o indirecto, penalti) y la disciplinaria (sin tarjeta, amarilla o roja), y explica el porqué. Si dudas entre dos grados (**zona gris**) te enseña las dos decisiones, y si la imagen **no es concluyente** se mantiene la decisión del campo, como en el VAR.
@@ -15,7 +15,7 @@ El vídeo **no sale del dispositivo**: todo se calcula en el navegador.
 - **En internet:** GitHub → *Settings* → *Pages* → *Deploy from a branch* → rama `claude/modest-hawking-xcfygk`, carpeta `/ (root)`. Se abre en `https://<usuario>.github.io/F-tbol/`.
 - **En local:** hace falta un servidor (con doble clic el navegador no deja cargar el modelo), por ejemplo `npx http-server -p 8000` y abrir `http://localhost:8000`.
 
-Atajos: `Espacio` = reproducir/pausa · `←` `→` = imagen anterior/siguiente. Con «Marcar jugada aquí» puedes revisar cualquier momento aunque la app no lo haya marcado, como un agarrón o un empujón sin caída.
+Atajos: `Espacio` = reproducir/pausa · `←` `→` = imagen anterior/siguiente. Con «Marcar jugada aquí» puedes revisar cualquier momento aunque la app no lo haya marcado. Con «📣 Piden revisión» funciona como el **Football Video Support** de la FIFA: indicas quién pide la revisión y qué se decidió en el campo, y la app te dice si la revisión lo confirma o lo cambia.
 
 Funciona mejor con planos abiertos y cámara estable. Los vídeos de móvil en MP4 van bien. En vídeos largos el análisis tarda: más o menos lo que dura el vídeo con un ordenador normal, y el doble o más en un móvil. Puedes ir revisando jugadas mientras termina.
 
@@ -57,7 +57,7 @@ Por eso esta app no da un veredicto automático: mide lo que sí se puede medir 
 
 - **La app no decide sola si hay falta.** Para eso hay que valorar la intención, la intensidad y el contexto, y esa valoración es el criterio del árbitro. La app encuentra y enseña las jugadas, y aplica el reglamento a lo que tú ves.
 - Con una sola cámara, un jugador puede tapar el contacto. La postura falla con jugadores pequeños (plano muy abierto o vídeo de baja resolución): graba en 1080p y lo más cerca posible.
-- No ve faltas sin caída (agarrones, empujones, manos): para esas usa «Marcar jugada aquí».
+- Las faltas sin caída solo las intuye por el frenazo (aviso de baja prioridad: también se frena quien se para a defender). Las manos no las ve: usa «Marcar jugada aquí».
 - En las retransmisiones de TV los cambios de plano y las repeticiones confunden al detector; se descartan cuando se notan.
 - El asistente cubre las faltas con contacto o con intento de contacto, la obstrucción, el juego peligroso y la simulación. **No** cubre las manos, el fuera de juego ni las faltas del portero con las manos.
 - Es una ayuda para formarse y repasar partidos. En competición oficial manda siempre el reglamento vigente de la IFAB y de tu federación.

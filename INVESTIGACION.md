@@ -65,6 +65,8 @@ Casi todos se entrenan con **SoccerNet-MVFoul**: 3.901 faltas profesionales, cad
 | **Pruebas en el informe** | refvision-ai | El informe guarda lo que midió la app, si la postura era fiable, si tu decisión coincide con la medida y, en zona gris, la otra lectura. |
 | **Confirmar la caída con la postura** | PLOS One, Gate-Shift-Pose | Cuando el jugador se ve bien, la app mira el ángulo del tronco y la altura de la cadera. Si la postura no muestra una caída, baja la prioridad de la jugada (puede ser alguien que se agacha). |
 | **Esqueletos solo si son fiables** | FoulMFNet | Ya no se dibujan esqueletos dudosos que confunden. |
+| **Faltas sin caída (frenazos)** | El hueco de todos los sistemas basados en caídas | Si un jugador que corría (más de 1,6 alturas por segundo, de forma constante) pierde más de la mitad de su velocidad de golpe justo cuando un rival se le pega, y no cae, se marca en morado como *posible agarrón o empujón*. Se descartan los planos cortos, los corrillos, los cambios de plano y los compañeros. Si la postura es fiable, dice si hubo contacto y con qué parte. |
+| **Petición de revisión** | Football Video Support de la FIFA | Botón «Piden revisión»: indicas quién la pide y qué se decidió en el campo, y la app te dice si la revisión **confirma o cambia** esa decisión. El informe cuenta las revisiones pedidas y las cambiadas. |
 
 ## 4. Qué no hemos copiado y por qué
 
@@ -74,7 +76,6 @@ Casi todos se entrenan con **SoccerNet-MVFoul**: 3.901 faltas profesionales, cad
 
 ## 5. Próximos pasos posibles
 
-1. **Detectar empujones y agarrones sin caída**: frenazo brusco de un jugador con un rival pegado. Es el gran hueco de todos los sistemas basados en caídas.
-2. **Petición de revisión al estilo FVS**: un botón para marcar en directo «el entrenador pide revisión» y que el informe lo separe.
-3. **Segunda cámara**: si alguien graba desde otro ángulo, sincronizar los dos vídeos por el pitido.
-4. **Medir la precisión con tus partidos**: si nos marcas qué fue falta en 2 o 3 partidos tuyos, podemos medir cuántas jugadas encuentra y cuántas sobran, y ajustar los umbrales.
+1. ~~Detectar empujones y agarrones sin caída~~ y ~~petición de revisión al estilo FVS~~: hechos (ver arriba). En 50 minutos de retransmisión a 480p, el detector de frenazos marca 12 momentos: 6 son disputas reales entre dos jugadoras (no sabemos cuáles fueron falta) y 6 son falsos avisos (gente junto a las vallas, el saludo antes del partido, una transición de la realización). Con una cámara fija en un partido amateur debería fallar menos, pero hay que medirlo.
+2. **Segunda cámara**: si alguien graba desde otro ángulo, sincronizar los dos vídeos por el pitido.
+3. **Medir la precisión con tus partidos**: si nos marcas qué fue falta en 2 o 3 partidos tuyos, podemos medir cuántas jugadas encuentra y cuántas sobran, y ajustar los umbrales.

@@ -61,10 +61,11 @@
         <label class="interruptor"><input type="checkbox" id="cajas"> Ver detecciones</label>
         <label class="interruptor" title="Oculta lo que ha medido la app hasta que respondas, para que no te influya"><input type="checkbox" id="ciega"> Revisión a ciegas</label>
         <button id="marcar" class="btn btn-sec" title="Revisar el momento actual aunque la app no lo haya marcado">＋ Marcar jugada aquí</button>
+        <button id="pedir" class="btn btn-sec" title="Como en el Football Video Support de la FIFA: un equipo pide revisar este momento">📣 Piden revisión</button>
         <button id="otro" class="btn btn-sec">Cambiar de vídeo</button>
       </div>
       <div id="estado" class="estado"></div>
-      <p class="leyenda"><span class="punto rojo"></span>contacto del rival (medido con la postura) <span class="punto naranja"></span>rival pegado, contacto sin confirmar <span class="punto gris"></span>sin contacto: posible resbalón <span class="pito">▼</span> pitido</p>
+      <p class="leyenda"><span class="punto rojo"></span>contacto del rival (medido con la postura) <span class="punto naranja"></span>rival pegado, contacto sin confirmar <span class="punto gris"></span>sin contacto: posible resbalón <span class="punto morado"></span>frenado en seco: posible agarrón o empujón <span class="pito">▼</span> pitido</p>
     </div>
 
     <aside class="columna-panel">
@@ -91,11 +92,12 @@
       <li><b>Seguimiento.</b> Une a cada jugador de una imagen con la siguiente para saber cómo se mueve.</li>
       <li><b>Equipos.</b> Separa a los jugadores por el color de la camiseta: un choque entre compañeros no es falta.</li>
       <li><b>Jugadas sospechosas.</b> Marca cuando un jugador pasa de estar de pie a estar en el suelo en menos de un segundo y mira si en ese momento había un rival pegado. También escucha el sonido por si hay un <b>pitido</b>.</li>
+      <li><b>Faltas sin caída.</b> Si un jugador que corría se frena en seco justo cuando un rival se le pega, y no cae, lo marca en morado como <b>posible agarrón o empujón</b>. Es un aviso de baja prioridad: también se frena quien se para a defender.</li>
       <li><b>Contacto.</b> Un segundo modelo (MediaPipe) dibuja el esqueleto de los jugadores implicados y mide si el pie, la pierna, la mano o el cuerpo del rival llega a tocar al que cae. Si nadie le toca, lo marca como <b>posible resbalón o simulación</b>. Solo es fiable si los jugadores se ven grandes (unos 90 píxeles de alto o más).</li>
       <li><b>Revisión.</b> La jugada se repite en bucle, a cámara lenta y con zoom sobre los jugadores implicados, con tres fotogramas clave: antes, choque y en el suelo. Con la <b>revisión a ciegas</b> decides sin ver lo que midió la app.</li>
       <li><b>Decisión.</b> Respondes unas preguntas (¿hubo contacto?, ¿cómo fue?, ¿dónde?, ¿qué impidió?) y la app aplica la <b>Regla 12</b> de las Reglas de Juego de la IFAB: falta o no, reanudación y tarjeta, con el porqué. Si dudas entre dos grados te enseña las dos decisiones (<b>zona gris</b>); si la imagen no deja verlo, se mantiene la decisión del campo.</li>
     </ol>
-    <p><b>Límites.</b> La app no decide sola si hay falta: eso exige valorar la intención, la intensidad y el contexto, y es criterio del árbitro. Puede marcar caídas sin falta (un resbalón, el portero que se lanza) y no ver faltas sin caída (agarrones, empujones): para esas usa «Marcar jugada aquí». Un pitido puede ser por otra cosa. No cubre las manos ni el fuera de juego. En competición oficial manda siempre el reglamento vigente.</p>
+    <p><b>Límites.</b> La app no decide sola si hay falta: eso exige valorar la intención, la intensidad y el contexto, y es criterio del árbitro. Puede marcar caídas sin falta (un resbalón, el portero que se lanza). Las faltas sin caída solo las intuye cuando un jugador que corría se frena en seco con un rival pegado; para el resto usa «Marcar jugada aquí» o «Piden revisión». Un pitido puede ser por otra cosa. No cubre las manos ni el fuera de juego. En competición oficial manda siempre el reglamento vigente.</p>
   </details>
 </main>
 

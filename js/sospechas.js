@@ -246,12 +246,87 @@
     return { rival, companero };
   }
 
-  function balonCerca(frames, k0, k1, caja) {
+  // ---------- frenazos: faltas sin caída (agarrón, empujón, bloqueo) ----------
+  /** Movimiento de la cámara entre cada fotograma y el anterior: mediana del desplazamiento de los pies. */
+  function movimientoCamara(pistas, frames) {
+    const dx = frames.map(() => []), dy = frames.map(() => []);
+    for (const P of pistas.values()) {
+      for (let n = 1; n < P.length; n++) {
+        if (P[n].k !== P[n - 1].k + 1) continue;
+        const a = pie(P[n - 1].caja), b = pie(P[n].caja);
+        dx[P[n].k].push(b[0] - a[0]); dy[P[n].k].push(b[1] - a[1]);
+      }
+    }
+    const med = (L) => (L.length >= 3 ? L.sort((x, y) => x - y)[L.length >> 1] : 0);
+    return frames.map((f, k) => [med(dx[k]), med(dy[k])]);
+  }
+
+  /**
+   * Un jugador que corre se para de golpe justo cuando un rival se le pega, y no cae.
+   * Es lo que deja ver una cámara de un agarrón, un empujón que frena o un bloqueo.
+   * Devuelve [{id, k, rival, antes, despues}] (velocidades en alturas de jugador por segundo).
+   */
+  function frenazos(pistas, frames, info, eq, yaCaidas) {
+    const hz = info.hz, W = info.w, H = info.h;
+    const cam = movimientoCamara(pistas, frames);
+    const out = [];
+    for (const [id, P] of pistas) {
+      if (P.length < 2 * hz) continue;
+      // velocidad sobre el suelo, quitando el giro de la cámara
+      const vel = new Map();
+      for (let n = 1; n < P.length; n++) {
+        if (P[n].k !== P[n - 1].k + 1 || frames[P[n].k].corte) continue;
+        const a = pie(P[n - 1].caja), b = pie(P[n].caja), c = cam[P[n].k];
+        const h = Math.max(alto(P[n].caja), alto(P[n - 1].caja));
+        vel.set(P[n].k, Math.hypot(b[0] - a[0] - c[0], (b[1] - a[1] - c[1]) * 2) * hz / h);
+      }
+      // mediana de la velocidad en un tramo (la media se dispara con un salto de caja o un cambio de identidad)
+      const tramo = (k0, k1) => { const L = []; for (let k = k0; k <= k1; k++) if (vel.has(k)) L.push(vel.get(k)); return L.length >= Math.max(2, 0.6 * (k1 - k0 + 1)) ? L.sort((x, y) => x - y) : null; };
+      const cortes = frames.map((f, k) => (f.corte ? k : -1)).filter((k) => k >= 0);
+      let ultima = -1e9;
+      for (const { k, caja } of P) {
+        if (k - ultima < 2 * hz) continue;
+        if (alto(caja) < 1.3 * ancho(caja)) continue; // sigue de pie
+        if (alto(caja) > 0.3 * H) continue; // plano corto (tele, banquillo): no es una jugada en juego
+        if (cortes.some((kc) => Math.abs(kc - k) < 1.5 * hz)) continue; // cerca de un cambio de plano
+        if (caja[0] < 0.01 * W || caja[2] > 0.99 * W || caja[3] > 0.99 * H || caja[1] < 0.01 * H) continue;
+        const w = Math.max(2, Math.round(0.6 * hz));
+        const A = tramo(k - w, k - 1), D = tramo(k + 1, k + w);
+        if (!A || !D) continue;
+        const antes = A[A.length >> 1], despues = D[D.length >> 1];
+        if (antes < 1.6 || A[0] < 1.0 || despues > 0.45 * antes) continue; // corría de forma constante y se para de golpe
+        // en un corrillo (saque, celebración, tiempo muerto) todos se tocan: no vale
+        const f = frames[k];
+        const juntos = f.p.filter((o) => o !== caja && pegados(o, caja)).length;
+        if (juntos > 2) continue;
+        if (f.p.filter((o) => alto(o) > 0.5 * alto(caja)).length < 4) continue; // pocos jugadores a la vista: plano raro
+        if (yaCaidas.some((c) => c.id === id && Math.abs(c.k - k) < 2 * hz)) continue; // eso ya es una caída
+        // un rival pegado justo en ese momento
+        const mio = eq.get(id);
+        let rival = null;
+        for (const [otro, Q] of pistas) {
+          if (otro === id) continue;
+          const suyo = eq.get(otro);
+          if (mio && suyo && mio !== 'otro' && mio === suyo) continue;
+          if (suyo === 'otro' && mio && mio !== 'otro') continue; // árbitro o público
+          let n2 = 0;
+          for (let kk = k - 1; kk <= k + 1; kk++) { const a = cajaEn(P, kk), b = cajaEn(Q, kk); if (a && b && pegados(a, b)) n2++; }
+          if (n2 >= 2 && (!rival || n2 > rival.n)) rival = { id: otro, n: n2 };
+        }
+        if (!rival) continue;
+        out.push({ id, k, rival: rival.id, antes: +antes.toFixed(2), despues: +despues.toFixed(2) });
+        ultima = k;
+      }
+    }
+    return out;
+  }
+
+  function balonCerca(frames, k0, k1, caja, radio = 1.5) {
     const h = alto(caja);
     for (let k = Math.max(0, k0); k <= Math.min(frames.length - 1, k1); k++) {
       for (const b of frames[k].b || []) {
         const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
-        if (Math.abs(cx - (caja[0] + caja[2]) / 2) < 1.5 * h && Math.abs(cy - caja[3]) < 1.2 * h) return true;
+        if (Math.abs(cx - (caja[0] + caja[2]) / 2) < radio * h && Math.abs(cy - caja[3]) < 0.8 * radio * h) return true;
       }
     }
     return false;
@@ -261,6 +336,7 @@
     cerca: 'Cae justo cuando un rival está pegado a él',
     companero: 'Cae al chocar con un compañero',
     sola: 'Cae sin ningún rival pegado: posible resbalón',
+    frenazo: 'Frenado en seco con un rival pegado: posible agarrón o empujón',
   };
 
   /**
@@ -299,6 +375,20 @@
         velocidad: rival ? +rival.vel.toFixed(2) : 0,
         balon: balonCerca(frames, kClave - hz, c.k, cajaClave),
         zona: unir([cajaClave, caja, quien ? cajaEn(pistas.get(quien.id), kClave) : null]),
+      });
+    }
+    // faltas sin caída: frenazo con un rival pegado
+    for (const fz of frenazos(pistas, frames, info, eqs.de, C)) {
+      const caja = cajaEn(pistas.get(fz.id), fz.k);
+      ev.push({
+        tipo: 'frenazo', texto: TEXTO.frenazo,
+        puntos: Math.round(Math.min(60, 30 + 6 * (fz.antes - 1.6) + (balonCerca(frames, fz.k - hz, fz.k + hz, caja, 2.5) ? 12 : 0))),
+        t: frames[fz.k].t, tInicio: frames[fz.k].t, tCaida: frames[Math.min(frames.length - 1, fz.k + Math.round(0.6 * hz))].t,
+        cae: fz.id, rival: fz.rival,
+        equipoCae: eqs.de.get(fz.id) || null, equipoRival: eqs.de.get(fz.rival) || null,
+        velocidad: fz.antes, frena: fz.despues,
+        balon: balonCerca(frames, fz.k - hz, fz.k + hz, caja),
+        zona: unir([caja, cajaEn(pistas.get(fz.rival), fz.k)]),
       });
     }
     // una sola jugada por cada 2,5 s: la de más puntos
@@ -391,6 +481,11 @@
     } else if (v && !v.fiable) {
       s.notas.push('Los jugadores se ven demasiado pequeños o tapados para medir la postura: decide tú si hubo contacto.');
     }
+    if (e.tipo === 'frenazo') {
+      s.notas.unshift(`Corría a ${e.velocidad.toFixed(1)} alturas de jugador por segundo y se frenó en seco justo cuando un rival se le pegó, sin caer. Mira si le agarran, le empujan o le bloquean.`);
+      if (!(v && v.fiable)) s.notas.push('Ojo: también se frena quien se para a defender o a esperar el balón.');
+      return s;
+    }
     if (e.tipo === 'sola') { s.contacto = s.contacto || 'nada'; s.notas.unshift('Ningún rival estaba pegado al jugador cuando empezó a caer.'); }
     if (e.tipo === 'companero') s.notas.unshift('Solo había un compañero de su equipo pegado: un choque entre compañeros no es falta.');
     if (e.tipo === 'cerca' && !(v && v.fiable)) s.notas.unshift('Un rival estaba pegado a él justo cuando empezó a caer.');
@@ -417,7 +512,7 @@
     return { cae, angulo: Math.round(b.ang), cadera: +b.alturaCadera.toFixed(2) };
   }
 
-  const api = { caidaPostura, analizar, seguir, caidas, sugerencias, iou, equipos, contactoPostura, posturaFiable, mismaPersona, posturaEnCaja, SEGMENTOS };
+  const api = { frenazos, movimientoCamara, caidaPostura, analizar, seguir, caidas, sugerencias, iou, equipos, contactoPostura, posturaFiable, mismaPersona, posturaEnCaja, SEGMENTOS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.Sospechas = api;
 })(typeof window !== 'undefined' ? window : globalThis);
