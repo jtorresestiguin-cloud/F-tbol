@@ -1,6 +1,6 @@
 # Vídeos de ejemplo
 
-Fragmentos recodificados (H.264, 480p) de:
+Fragmentos recodificados (53 s desde el minuto 15:43 y 24 s desde el 30:02 del vídeo original) (H.264, 480p) de:
 
 **«Liga FUTVE Futsal Fem 2026 - Metropolitanos vs Deportivo Lara»**
 Autor: La Vinotinto Media (Federación Venezolana de Fútbol) — publicado en Wikimedia Commons como **dominio público**.

@@ -72,7 +72,7 @@
     estado.analizadoHasta = Infinity;
     recalcular();
     $('#pie').innerHTML = ej.creditos;
-    $('#estado').textContent = `Análisis ya hecho: ${estado.eventos.length} jugadas para revisar. Pulsa una para verla a cámara lenta.`;
+    $('#estado').textContent = `Análisis ya hecho: ${estado.eventos.length} jugada${estado.eventos.length === 1 ? '' : 's'} para revisar. Pulsa una para verla a cámara lenta.`;
     video.addEventListener('loadedmetadata', () => { pintarLinea(); if (estado.eventos[0]) seleccionar(estado.eventos[0], false); }, { once: true });
   }
 
